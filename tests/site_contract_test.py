@@ -6,6 +6,7 @@ in review.
 """
 
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -123,28 +124,28 @@ EXPECTED_USER = {
 
 
 @pytest.mark.parametrize("site", SITES)
-def test_capability_scoreboard(site):
+def test_capability_scoreboard(site: str) -> None:
     auth_class, user_class = SITES[site]
     assert contract.capabilities(auth_class, contract.AUTH_CAPABILITIES) == EXPECTED_AUTH[site]
     assert contract.capabilities(user_class, contract.USER_CAPABILITIES) == EXPECTED_USER[site]
 
 
 @pytest.mark.parametrize("site", SITES)
-def test_methods_accept_the_backends_arguments(site):
+def test_methods_accept_the_backends_arguments(site: str) -> None:
     auth_class, user_class = SITES[site]
     assert contract.signature_problems(auth_class) == []
     assert contract.signature_problems(user_class) == []
 
 
-def test_required_capabilities():
+def test_required_capabilities() -> None:
     assert contract.missing_required(OnlyFansAuthModel, auth=True) == []
     assert contract.missing_required(FanslyAuthModel, auth=True) == []
     assert contract.missing_required(LoyalFansAuthModel, auth=True) == []
 
 
-def test_signature_problems_spot_a_list_returning_iterator():
+def test_signature_problems_spot_a_list_returning_iterator() -> None:
     class Site:
-        async def iter_posts(self, limit=None):
+        async def iter_posts(self, limit: int | None = None) -> list[object]:
             return []
 
     assert contract.signature_problems(Site) == [
@@ -157,9 +158,10 @@ def test_signature_problems_spot_a_list_returning_iterator():
 # --- content, read the way the backend serializer reads it -------------------
 
 
-def fansly_user(user_id=10):
+def fansly_user(user_id: int = 10) -> FanslyUser:
     settings = SimpleNamespace(media_quality=SimpleNamespace(video="source"))
-    user = object.__new__(FanslyUser)
+    # Stand-in collaborators replace the API and auth, so the model is Any here.
+    user: Any = object.__new__(FanslyUser)
     user.id = user_id
     user.get_api = lambda: SimpleNamespace(get_site_settings=lambda: settings)
     user.get_authed = lambda: SimpleNamespace(id=1, user=SimpleNamespace(id=1))  # type: ignore[assignment]
@@ -184,7 +186,7 @@ AGGREGATION = {
 ATTACHMENTS = [{"contentType": 1, "contentId": "500", "pos": 0}]
 
 
-def test_fansly_post_is_storable():
+def test_fansly_post_is_storable() -> None:
     post = FanslyPost(
         {"id": "7", "content": "hi", "createdAt": 1700000000, "attachments": ATTACHMENTS},
         fansly_user(),
@@ -195,7 +197,7 @@ def test_fansly_post_is_storable():
     assert parsed is not None and parsed.geturl() == "https://cdn.test/501.mp4"
 
 
-def test_fansly_message_is_storable():
+def test_fansly_message_is_storable() -> None:
     message = FanslyMessage(
         {
             "id": "8",
@@ -211,7 +213,7 @@ def test_fansly_message_is_storable():
     assert contract.content_problems(message) == []
 
 
-def test_content_problems_name_what_the_backend_would_lose():
+def test_content_problems_name_what_the_backend_would_lose() -> None:
     item = SimpleNamespace(id=None, media=[{"url": "x"}])
     assert contract.content_problems(item) == [
         "no id",
@@ -227,7 +229,7 @@ def test_content_problems_name_what_the_backend_would_lose():
 # --- site registry -------------------------------------------------------------
 
 
-def test_registry_covers_the_supported_sites():
+def test_registry_covers_the_supported_sites() -> None:
     # Every site the backend runs has an API; an API may exist before the backend runs it.
     assert set(SUPPORTED_SITES) <= {title for title, _ in SITE_APIS.values()}
     for key, (title, api_class) in SITE_APIS.items():
@@ -239,7 +241,7 @@ def test_registry_covers_the_supported_sites():
         get_site_title("nope")
 
 
-def test_site_settings_are_looked_up_by_name():
+def test_site_settings_are_looked_up_by_name() -> None:
     sites = Sites()
     assert sites.get_settings("Fansly") is sites.fansly
     assert sites.get_settings("LoyalFans") is sites.loyalfans

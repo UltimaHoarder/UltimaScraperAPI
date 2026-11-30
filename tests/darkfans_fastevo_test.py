@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 import struct
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, Literal, Self
 
 import pytest
 from Crypto.Cipher import AES, PKCS1_OAEP
@@ -15,10 +17,13 @@ from Crypto.PublicKey import ECC, RSA
 from Crypto.Util.Padding import pad
 
 from ultima_scraper_api.apis.darkfans import fastevo
+from ultima_scraper_api.apis.darkfans.classes.auth_model import DarkFansAuthModel
 from ultima_scraper_api.apis.onlyfans.classes.only_drm import (
     DRMMedia,
+    MediaFormatter,
     mp4decrypt_key_arguments,
 )
+from ultima_scraper_api.helpers.processes import ProcessResult
 
 VIDEO_KID = "00112233445566778899aabb00000001"
 AUDIO_KID = "00112233445566778899aabb00000002"
@@ -77,6 +82,12 @@ PLAYER_SCRIPT = (
 )
 
 
+def _one_key(derived: bytes | tuple[bytes, ...]) -> bytes:
+    """HKDF returns a tuple only when asked for several keys (num_keys > 1)."""
+    assert isinstance(derived, bytes)
+    return derived
+
+
 class FakeFastevo:
     """Fastevo's side: identities, playback, links, manifest, tracks, license."""
 
@@ -86,17 +97,17 @@ class FakeFastevo:
         self.session_secret = bytes.fromhex("42" * 32)
         self.session_token = "playback-session-token"
         self.requests: list[tuple[str, str]] = []
-        self.client_jwk: dict | None = None
-        self.license_body: dict | None = None
+        self.client_jwk: dict[str, Any] | None = None
+        self.license_body: dict[str, Any] | None = None
 
-    def seal(self, data: dict) -> dict:
+    def seal(self, data: dict[str, Any]) -> dict[str, str]:
         """An answer as Fastevo sends it: AES-CBC, key sealed to the client."""
         key, iv = bytes(range(32)), bytes(range(16))
         ct = AES.new(key, AES.MODE_CBC, iv).encrypt(pad(json.dumps(data).encode(), 16))
         sealed = PKCS1_OAEP.new(self.client_public, hashAlgo=SHA256).encrypt(key)
         return {"e": b64url(ct), "k": b64url(sealed), "i": b64url(iv)}
 
-    def clear_key_session(self, client_jwk: dict) -> dict:
+    def clear_key_session(self, client_jwk: dict[str, Any]) -> dict[str, Any]:
         client = ECC.construct(
             curve="p256",
             point_x=int.from_bytes(fastevo.b64_decode(client_jwk["x"]), "big"),
@@ -105,7 +116,9 @@ class FakeFastevo:
         server = ECC.generate(curve="p256")
         shared = int((client * server.d).x).to_bytes(32, "big")
         salt = bytes.fromhex("10" * 32)
-        wrap = HKDF(shared, 32, salt, SHA256, context=b"fastevo-clearkey-v3/session-secret-wrap")
+        wrap = _one_key(
+            HKDF(shared, 32, salt, SHA256, context=b"fastevo-clearkey-v3/session-secret-wrap")
+        )
         thumbprint = b64url(SHA256.new(json.dumps(client_jwk, separators=(",", ":")).encode()).digest())
         iv = bytes.fromhex("01" * 12)
         cipher = AES.new(wrap, AES.MODE_GCM, nonce=iv)
@@ -123,17 +136,18 @@ class FakeFastevo:
             "ciphertext": b64url(ct), "authenticationTag": b64url(tag),
         }
 
-    def license(self, body: dict) -> dict:
+    def license(self, body: dict[str, Any]) -> dict[str, Any]:
         token_hash = SHA256.new(self.session_token.encode()).digest()
-        response_key = HKDF(
+        response_key = _one_key(HKDF(
             self.session_secret, 32, token_hash, SHA256,
             context=b"fastevo-clearkey-v3/response-encryption",
-        )
+        ))
+        kids: list[str] = body["kids"]
         canonical = "\n".join([
             "v3", "POST", fastevo.LICENSE_PATH, b64url(token_hash), str(body["timestamp"]),
-            body["nonce"], body["type"], ",".join(body["kids"]),
+            body["nonce"], body["type"], ",".join(kids),
         ])
-        wanted = {fastevo.b64_decode(kid).hex() for kid in body["kids"]}
+        wanted = {fastevo.b64_decode(kid).hex() for kid in kids}
         iv = bytes.fromhex("09" * 12)
         cipher = AES.new(response_key, AES.MODE_GCM, nonce=iv)
         cipher.update(canonical.encode())
@@ -142,26 +156,28 @@ class FakeFastevo:
 
 
 class FakeResponse:
-    def __init__(self, status: int, payload=None, text: str = "", body: bytes = b"") -> None:
+    def __init__(
+        self, status: int, payload: Any = None, text: str = "", body: bytes = b""
+    ) -> None:
         self.status = status
         self._payload = payload
         self._text = text
         self.content = self
         self._body = body
 
-    async def json(self, content_type=None):
+    async def json(self, content_type: str | None = None) -> Any:
         return self._payload
 
-    async def text(self):
+    async def text(self) -> str:
         return self._text
 
-    async def read(self, n=-1):
+    async def read(self, n: int = -1) -> bytes:
         return self._body
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, *exc):
+    async def __aexit__(self, *exc: object) -> Literal[False]:
         return False
 
 
@@ -169,7 +185,7 @@ class FakeHTTP:
     def __init__(self, server: FakeFastevo) -> None:
         self.server = server
 
-    def get(self, url, headers=None):
+    def get(self, url: str, headers: dict[str, str] | None = None) -> FakeResponse:
         self.server.requests.append(("GET", url))
         if url == fastevo.PLAYER_PAGE:
             return FakeResponse(200, text=PLAYER_PAGE_HTML)
@@ -185,9 +201,16 @@ class FakeHTTP:
             return FakeResponse(206, body=tenc_head(VIDEO_KID))
         return FakeResponse(404)
 
-    def post(self, url, headers=None, json=None, data=None):
+    def post(
+        self,
+        url: str,
+        headers: dict[str, str] | None = None,
+        json: dict[str, str] | None = None,
+        data: str | None = None,
+    ) -> FakeResponse:
         self.server.requests.append(("POST", url))
         if url.endswith("/playback/initiate"):
+            assert headers is not None and json is not None
             assert headers["authorization"] == "v4.local.play-token"
             # The request is sealed with the player's public key.
             sealed_key = PKCS1_OAEP.new(PLAYER_KEY, hashAlgo=SHA256).decrypt(
@@ -205,6 +228,7 @@ class FakeHTTP:
             # The client's key exchange half travels sealed to Fastevo; the
             # stand-in takes it from the session the test kept.
             jwk = self.server.client_jwk
+            assert jwk is not None
             return FakeResponse(200, self.server.seal({
                 "currentTimestamp": "2026-11-19T09:00:00Z",
                 "playbackData": {
@@ -217,23 +241,27 @@ class FakeHTTP:
         if "/identities/link" in url:
             return FakeResponse(200, {})
         if url.endswith(fastevo.LICENSE_PATH):
+            assert data is not None
             body = __import__("json").loads(data)
             self.server.license_body = body
             return FakeResponse(200, self.server.license(body))
         return FakeResponse(404)
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, *exc):
+    async def __aexit__(self, *exc: object) -> Literal[False]:
         return False
 
 
-def make_drm(monkeypatch, server: FakeFastevo) -> fastevo.FastevoDRM:
-    monkeypatch.setattr(fastevo.aiohttp, "ClientSession", lambda **_: FakeHTTP(server))
+def make_drm(monkeypatch: pytest.MonkeyPatch, server: FakeFastevo) -> fastevo.FastevoDRM:
+    def fake_client_session(**_: Any) -> FakeHTTP:
+        return FakeHTTP(server)
+
+    monkeypatch.setattr(fastevo.aiohttp, "ClientSession", fake_client_session)
     real_session = fastevo.ClearKeySession
 
-    def keep_session():
+    def keep_session() -> fastevo.ClearKeySession:
         session = real_session()
         server.client_jwk = session.public_jwk
         return session
@@ -241,13 +269,13 @@ def make_drm(monkeypatch, server: FakeFastevo) -> fastevo.FastevoDRM:
     monkeypatch.setattr(fastevo, "ClearKeySession", keep_session)
     monkeypatch.setattr(fastevo, "_player_keys_cache", None)
     drm = fastevo.FastevoDRM.__new__(fastevo.FastevoDRM)
-    drm.authed = None
-    drm._crypto = None
+    # An auth model without auth details: requests carry no account headers.
+    drm.authed = DarkFansAuthModel.__new__(DarkFansAuthModel)
     drm.client_version = fastevo.CLIENT_VERSION
     return drm
 
 
-def drm_media(token="v4.local.play-token") -> DRMMedia:
+def drm_media(token: str = "v4.local.play-token") -> DRMMedia:
     return DRMMedia(
         media_id=7,
         manifest_url=f"{HOST}/{VIDEO_ID}/processed/video/content/media/master.mpd",
@@ -259,7 +287,9 @@ def drm_media(token="v4.local.play-token") -> DRMMedia:
 
 
 @pytest.mark.asyncio
-async def test_a_video_resolves_to_its_best_tracks_and_their_keys(monkeypatch):
+async def test_a_video_resolves_to_its_best_tracks_and_their_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     server = FakeFastevo()
     drm = make_drm(monkeypatch, server)
     media = drm_media()
@@ -287,25 +317,25 @@ async def test_a_video_resolves_to_its_best_tracks_and_their_keys(monkeypatch):
     ]
 
 
-def test_the_repository_holds_no_fastevo_key():
+def test_the_repository_holds_no_fastevo_key() -> None:
     source = Path(fastevo.__file__).read_text()
     assert "PRIVATE KEY-----" not in source and "PUBLIC KEY-----" not in source
 
 
-def test_a_player_script_without_keys_is_refused():
+def test_a_player_script_without_keys_is_refused() -> None:
     with pytest.raises(fastevo.FastevoError):
         fastevo.parse_player_script("let a0jm='nothing here';")
     assert fastevo.player_script_url("<html></html>") is None
 
 
 @pytest.mark.asyncio
-async def test_media_without_a_play_token_is_refused(monkeypatch):
+async def test_media_without_a_play_token_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     drm = make_drm(monkeypatch, FakeFastevo())
     with pytest.raises(fastevo.FastevoError):
         await drm.resolve_drm(drm_media(token="cloudfront-signature"))
 
 
-def test_a_fastevo_video_is_named_by_its_id_and_sends_no_cloudfront_cookie():
+def test_a_fastevo_video_is_named_by_its_id_and_sends_no_cloudfront_cookie() -> None:
     media = drm_media()
     assert media.is_fastevo and media.get_cookies() == ""
     assert media.resolve_filename() == f"{VIDEO_ID}.mp4"
@@ -316,13 +346,13 @@ def test_a_fastevo_video_is_named_by_its_id_and_sends_no_cloudfront_cookie():
     assert mp4decrypt_key_arguments("aa:bb") == ["--key", "aa:bb"]
 
 
-def test_tracks_are_fetched_with_the_players_origin():
+def test_tracks_are_fetched_with_the_players_origin() -> None:
     headers = fastevo.media_request_headers(f"{HOST.replace('.test', '.net')}/x/fullTrack.mp4")
     assert headers["Origin"] == fastevo.WEBPLAY_BASE
     assert fastevo.media_request_headers("https://cdn.test/a.jpg") == {}
 
 
-def test_a_license_envelope_must_be_well_formed():
+def test_a_license_envelope_must_be_well_formed() -> None:
     assert fastevo.unpack_fck3_envelope(fck3({VIDEO_KID: KEYS[VIDEO_KID]})) == [
         (VIDEO_KID, KEYS[VIDEO_KID])
     ]
@@ -332,14 +362,16 @@ def test_a_license_envelope_must_be_well_formed():
         fastevo.unpack_fck3_envelope(b"FCK3" + bytes([3, 1]) + struct.pack(">H", 2) + bytes(32))
 
 
-def test_the_darkfans_auth_offers_fastevo_drm(monkeypatch):
-    from ultima_scraper_api.apis.darkfans.classes.auth_model import DarkFansAuthModel
-
+def test_the_darkfans_auth_offers_fastevo_drm(monkeypatch: pytest.MonkeyPatch) -> None:
     auth = DarkFansAuthModel.__new__(DarkFansAuthModel)
-    monkeypatch.setattr(fastevo.FastevoDRM, "__init__", lambda self, authed: None)
+
+    def available(self: fastevo.FastevoDRM, authed: DarkFansAuthModel) -> None:
+        return None
+
+    monkeypatch.setattr(fastevo.FastevoDRM, "__init__", available)
     assert isinstance(auth.drm, fastevo.FastevoDRM)
 
-    def missing(self, authed):
+    def missing(self: fastevo.FastevoDRM, authed: DarkFansAuthModel) -> None:
         raise FileNotFoundError("mp4decrypt not found")
 
     other = DarkFansAuthModel.__new__(DarkFansAuthModel)
@@ -347,34 +379,39 @@ def test_the_darkfans_auth_offers_fastevo_drm(monkeypatch):
     assert other.drm is None
 
 
-class FakeRun:
-    def __init__(self, returncode=0, stderr=b""):
-        self.returncode, self.stderr = returncode, stderr
+def fake_run(returncode: int = 0, stderr: bytes = b"") -> ProcessResult:
+    return ProcessResult(returncode, b"", stderr, False, False)
 
 
-class FakeFormatter:
+class FakeFormatter(MediaFormatter):
     """Records commands; mp4dump reports an encrypted video, shaka writes output."""
 
-    def __init__(self, decode_errors=b"", shaka_code=0):
+    def __init__(self, decode_errors: bytes = b"", shaka_code: int = 0) -> None:
         self.commands: list[list[str]] = []
         self.decode_errors = decode_errors
         self.shaka_code = shaka_code
 
-    async def run_process(self, args, *, stdout_consumer=None):
+    async def run_process(
+        self,
+        args: list[str],
+        *,
+        stdout_consumer: Callable[[bytes], None] | None = None,
+    ) -> ProcessResult:
         self.commands.append(args)
         if args[0].endswith("mp4dump"):
+            assert stdout_consumer is not None
             stdout_consumer(b"[stsd] ... [encv] size=8+100")
         elif args[0].endswith("shaka-packager"):
             if self.shaka_code:
-                return FakeRun(self.shaka_code, f"bad key {KEYS[VIDEO_KID]}".encode())
+                return fake_run(self.shaka_code, f"bad key {KEYS[VIDEO_KID]}".encode())
             output = args[1].split("output=", 1)[1]
             Path(output).write_bytes(b"clear")
         elif args[0] == "ffmpeg":
-            return FakeRun(0, self.decode_errors)
-        return FakeRun()
+            return fake_run(0, self.decode_errors)
+        return fake_run()
 
 
-def shaka_drm(formatter):
+def shaka_drm(formatter: FakeFormatter) -> fastevo.FastevoDRM:
     drm = fastevo.FastevoDRM.__new__(fastevo.FastevoDRM)
     drm.media_formatter = formatter
     drm.mp4dump_filepath = Path("/usr/bin/mp4dump")
@@ -386,7 +423,7 @@ KEY = f"{VIDEO_KID}:{KEYS[VIDEO_KID]} {AUDIO_KID}:{KEYS[AUDIO_KID]}"
 
 
 @pytest.mark.asyncio
-async def test_tracks_decrypt_with_shaka_and_must_decode(tmp_path):
+async def test_tracks_decrypt_with_shaka_and_must_decode(tmp_path: Path) -> None:
     stream = tmp_path / "v_video.enc.mp4"
     stream.write_bytes(b"encrypted")
     formatter = FakeFormatter()
@@ -405,7 +442,7 @@ async def test_tracks_decrypt_with_shaka_and_must_decode(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_track_that_does_not_decode_is_not_kept(tmp_path):
+async def test_a_track_that_does_not_decode_is_not_kept(tmp_path: Path) -> None:
     stream = tmp_path / "v_video.enc.mp4"
     stream.write_bytes(b"encrypted")
 
@@ -417,7 +454,7 @@ async def test_a_track_that_does_not_decode_is_not_kept(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_shaka_errors_do_not_show_keys(tmp_path):
+async def test_shaka_errors_do_not_show_keys(tmp_path: Path) -> None:
     stream = tmp_path / "v_video.enc.mp4"
     stream.write_bytes(b"encrypted")
 

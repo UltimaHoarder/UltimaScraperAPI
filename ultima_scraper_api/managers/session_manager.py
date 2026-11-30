@@ -199,34 +199,34 @@ class _RouteRateLimiter:
             self.tokens -= 1.0
 
 
-_guest_route_rate: float | None = None
+_GUEST_ROUTE_RATE: float | None = None
 # Optional cross-process cap on concurrent guest requests per proxy: called with
 # the session's proxy URL, it returns an async context manager held around each
 # send. Workers install a Redis-backed one so every worker can use every proxy
 # while a proxy's max_connections stays a total across all of them.
-_guest_route_permits: Callable[[str], AbstractAsyncContextManager[Any]] | None = None
+_GUEST_ROUTE_PERMITS: Callable[[str], AbstractAsyncContextManager[Any]] | None = None
 
 
 # Optional cross-process pacing: called with the route key and this process's
 # current fraction of its rate (after 429 cuts), it waits for the request's slot
 # in a budget every worker shares, or returns False to pace locally instead.
-_guest_route_rate_pool: Callable[[str, float], Awaitable[bool]] | None = None
+_GUEST_ROUTE_RATE_POOL: Callable[[str, float], Awaitable[bool]] | None = None
 
 
 def configure_guest_route_rate_pool(
     provider: Callable[[str, float], Awaitable[bool]] | None,
 ) -> None:
     """Install (or clear, with None) the shared per-route request budget."""
-    global _guest_route_rate_pool
-    _guest_route_rate_pool = provider
+    global _GUEST_ROUTE_RATE_POOL
+    _GUEST_ROUTE_RATE_POOL = provider
 
 
 def configure_guest_route_permits(
     provider: Callable[[str], AbstractAsyncContextManager[Any]] | None,
 ) -> None:
     """Install (or clear, with None) the per-proxy guest connection permits."""
-    global _guest_route_permits
-    _guest_route_permits = provider
+    global _GUEST_ROUTE_PERMITS
+    _GUEST_ROUTE_PERMITS = provider
 # Limiters own an asyncio.Lock, which binds to one event loop. Keep a set per
 # loop so a second loop in the same process gets its own instead of failing.
 _ROUTE_LIMITERS: weakref.WeakKeyDictionary[
@@ -243,7 +243,7 @@ _HELD_PERMIT: ContextVar[str | None] = ContextVar("held_guest_route_permit", def
 
 def _permit_proxy_url(session: Any) -> str:
     """The proxy whose shared connection budget a guest session's sends use."""
-    if _guest_route_permits is None or not getattr(session.auth, "guest", False):
+    if _GUEST_ROUTE_PERMITS is None or not getattr(session.auth, "guest", False):
         return ""
     proxy_url = getattr(getattr(session.auth, "auth_details", None), "proxy_url", None)
     return str(proxy_url).strip() if proxy_url else ""
@@ -251,8 +251,8 @@ def _permit_proxy_url(session: Any) -> str:
 
 def configure_guest_route_rate(rate_per_second: float | None) -> None:
     """Set this process's guest request rate per route; None or <= 0 disables."""
-    global _guest_route_rate
-    _guest_route_rate = rate_per_second if rate_per_second and rate_per_second > 0 else None
+    global _GUEST_ROUTE_RATE
+    _GUEST_ROUTE_RATE = rate_per_second if rate_per_second and rate_per_second > 0 else None
     _ROUTE_LIMITERS.clear()
 
 
@@ -485,18 +485,18 @@ class AuthedSession:
 
     def _route_limiter(self) -> _RouteRateLimiter | None:
         """This route's limiter in this event loop (guest sessions only)."""
-        if _guest_route_rate is None or not getattr(self.auth, "guest", False):
+        if _GUEST_ROUTE_RATE is None or not getattr(self.auth, "guest", False):
             return None
         key = self.get_route_key()
         limiters = _ROUTE_LIMITERS.setdefault(asyncio.get_running_loop(), {})
         limiter = limiters.get(key)
         if limiter is None:
-            limiter = limiters[key] = _RouteRateLimiter(_guest_route_rate)
+            limiter = limiters[key] = _RouteRateLimiter(_GUEST_ROUTE_RATE)
         return limiter
 
     def _route_permit(self) -> AbstractAsyncContextManager[Any]:
         """This proxy's connection permit for one guest send, if configured."""
-        permits = _guest_route_permits
+        permits = _GUEST_ROUTE_PERMITS
         proxy_url = _permit_proxy_url(self)
         if permits is None or not proxy_url or _HELD_PERMIT.get() == proxy_url:
             return nullcontext()
@@ -509,7 +509,7 @@ class AuthedSession:
         A lookup whose timeout should measure the provider, not the wait for a
         free connection of our own budget, takes the permit before its timeout.
         """
-        permits = _guest_route_permits
+        permits = _GUEST_ROUTE_PERMITS
         proxy_url = _permit_proxy_url(self)
         if permits is None or not proxy_url or _HELD_PERMIT.get() == proxy_url:
             yield
@@ -526,7 +526,7 @@ class AuthedSession:
         limiter = self._route_limiter()
         if limiter is None:
             return
-        pool = _guest_route_rate_pool
+        pool = _GUEST_ROUTE_RATE_POOL
         if pool is not None and await pool(
             self.get_route_key(), limiter.rate / limiter.max_rate
         ):

@@ -1,17 +1,23 @@
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 import ultima_scraper_api.managers.redis as redis_module
 from ultima_scraper_api.apis.pagination import ScrapeProgress, paginate
 
+Fetch = Callable[[int | None], Awaitable[tuple[list[int], int | None]]]
 
-def pages(*batches, cursors=None):
+
+def pages(
+    *batches: list[int], cursors: list[int | None] | None = None
+) -> tuple[Fetch, list[int | None]]:
     """A fetcher over fixed pages; the cursor is the page index unless given."""
-    calls = []
+    calls: list[int | None] = []
 
-    async def fetch(cursor):
+    async def fetch(cursor: int | None) -> tuple[list[int], int | None]:
         calls.append(cursor)
         index = 0 if cursor is None else cursor
         items = batches[index] if index < len(batches) else []
@@ -24,16 +30,16 @@ def pages(*batches, cursors=None):
     return fetch, calls
 
 
-async def collect(generator):
+async def collect[T](generator: AsyncGenerator[T]) -> list[T]:
     async with aclosing(generator) as items:
         return [item async for item in items]
 
 
 @pytest.fixture
-def events(monkeypatch):
-    published = []
+def events(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    published: list[dict[str, Any]] = []
 
-    async def publish(event):
+    async def publish(event: Any) -> None:
         published.append(event)
 
     monkeypatch.setattr(redis_module, "publish_custom_event", publish)
@@ -41,14 +47,14 @@ def events(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_pages_until_the_cursor_runs_out(events):
+async def test_pages_until_the_cursor_runs_out(events: list[dict[str, Any]]) -> None:
     fetch, calls = pages([1, 2], [3, 4], [5])
     assert await collect(paginate(fetch)) == [1, 2, 3, 4, 5]
     assert calls == [None, 1, 2]
 
 
 @pytest.mark.asyncio
-async def test_max_items_trims_and_stops_fetching(events):
+async def test_max_items_trims_and_stops_fetching(events: list[dict[str, Any]]) -> None:
     fetch, calls = pages([1, 2], [3, 4], [5])
     assert await collect(paginate(fetch, max_items=3)) == [1, 2, 3]
     assert calls == [None, 1]
@@ -58,24 +64,24 @@ async def test_max_items_trims_and_stops_fetching(events):
 
 
 @pytest.mark.asyncio
-async def test_an_empty_page_ends_paging(events):
+async def test_an_empty_page_ends_paging(events: list[dict[str, Any]]) -> None:
     fetch, calls = pages([1], [], [9])
     assert await collect(paginate(fetch)) == [1]
     assert calls == [None, 1]
 
 
 @pytest.mark.asyncio
-async def test_a_cursor_that_does_not_move_is_an_error(events):
+async def test_a_cursor_that_does_not_move_is_an_error(events: list[dict[str, Any]]) -> None:
     fetch, _ = pages([1], [2], cursors=[1, 1])
     with pytest.raises(RuntimeError, match="did not advance"):
         await collect(paginate(fetch))
 
 
 @pytest.mark.asyncio
-async def test_progress_reports_each_page(events):
-    seen = []
+async def test_progress_reports_each_page(events: list[dict[str, Any]]) -> None:
+    seen: list[tuple[int, int, int]] = []
 
-    async def on_progress(done, total, items):
+    async def on_progress(done: int, total: int, items: int) -> None:
         seen.append((done, total, items))
 
     user = SimpleNamespace(id=5, username="someone")

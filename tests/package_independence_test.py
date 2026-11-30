@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 
-def test_api_import_and_runtime_paths_without_scraper_core():
+def test_api_import_and_runtime_paths_without_scraper_core() -> None:
     script = """
 import asyncio
 import importlib.abc

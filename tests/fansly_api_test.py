@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 import pytest
 
@@ -21,18 +22,18 @@ from ultima_scraper_api.apis.fansly.urls import APIRoutes
         ("necvac-govry3-tybkYz_/api/v1/account/me_123456789012345678", "9dbf9388af010"),
     ],
 )
-def test_cyrb53_matches_web_client(text, expected):
+def test_cyrb53_matches_web_client(text: str, expected: str) -> None:
     assert format(cyrb53(text), "x") == expected
 
 
-def test_client_check_hashes_path_only():
+def test_client_check_hashes_path_only() -> None:
     device = "123456789012345678"
     with_query = client_check("https://apiv3.fansly.com/api/v1/account/me?x=1", device)
     assert with_query == client_check("https://apiv3.fansly.com/api/v1/account/me", device)
     assert with_query == "9dbf9388af010"
 
 
-def test_signed_headers_need_a_device_id():
+def test_signed_headers_need_a_device_id() -> None:
     assert signed_headers("https://apiv3.fansly.com/api/v1/account/me", "") == {}
     headers = signed_headers("https://apiv3.fansly.com/api/v1/account/me", "1", now_ms=5)
     assert headers["fansly-client-id"] == "1"
@@ -42,7 +43,12 @@ def test_signed_headers_need_a_device_id():
     )
 
 
-def media(media_id, mimetype="image/jpeg", url=True, variants=()):
+def media(
+    media_id: str,
+    mimetype: str = "image/jpeg",
+    url: bool = True,
+    variants: list[dict[str, Any]] | tuple[()] = (),
+) -> dict[str, Any]:
     return {
         "id": media_id,
         "type": 1,
@@ -53,11 +59,13 @@ def media(media_id, mimetype="image/jpeg", url=True, variants=()):
     }
 
 
-def account_media(am_id, full, preview=None):
+def account_media(
+    am_id: str, full: dict[str, Any], preview: dict[str, Any] | None = None
+) -> dict[str, Any]:
     return {"id": am_id, "media": full, "preview": preview, "access": bool(full["locations"])}
 
 
-def test_attachments_resolve_singles_and_ordered_bundles():
+def test_attachments_resolve_singles_and_ordered_bundles() -> None:
     aggregation = {
         "accountMedia": [
             account_media("am1", media("m1")),
@@ -85,7 +93,7 @@ def test_attachments_resolve_singles_and_ordered_bundles():
     assert resolved.previews == []
 
 
-def test_locked_media_falls_back_to_preview():
+def test_locked_media_falls_back_to_preview() -> None:
     locked_video = media("10", "video/mp4", url=False, variants=[media("11")])
     aggregation = {
         "accountMedia": [
@@ -99,13 +107,13 @@ def test_locked_media_falls_back_to_preview():
     assert resolved.previews == [20]
 
 
-def test_from_timestamp_accepts_seconds_and_milliseconds():
+def test_from_timestamp_accepts_seconds_and_milliseconds() -> None:
     assert from_timestamp(1794832460) == datetime.fromtimestamp(1794832460)
     assert from_timestamp(1794879779000) == datetime.fromtimestamp(1794879779)
     assert from_timestamp(None) is None
 
 
-def test_routes_match_the_web_client():
+def test_routes_match_the_web_client() -> None:
     routes = APIRoutes()
     assert routes.stories(42).endswith("/mediastoriesnew?accountId=42")
     assert routes.users([1, "2"]).endswith("/account?ids=1,2")
@@ -120,7 +128,7 @@ def test_routes_match_the_web_client():
     assert routes.list_chats(25, 50, "a b").endswith("&search=a%20b&limit=25&offset=50")
 
 
-def test_error_details_read_fansly_details():
+def test_error_details_read_fansly_details() -> None:
     error = ErrorDetails({"success": False, "error": {"code": 99, "details": "missing"}})
     assert (error.code, error.message) == (99, "missing")
     error = ErrorDetails({"error": {"code": 429, "message": "Too Many Requests"}})
@@ -128,29 +136,29 @@ def test_error_details_read_fansly_details():
 
 
 @pytest.mark.asyncio
-async def test_sign_in_without_a_known_account_id():
+async def test_sign_in_without_a_known_account_id() -> None:
     """A curl import signs in before it knows the account, so sends no id."""
     from ultima_scraper_api.apis.fansly.fansly import FanslyAPI
 
     seen: list[object] = []
 
     class Authenticator:
-        def __init__(self, api, auth_details, guest=False):
+        def __init__(self, api: FanslyAPI, auth_details: Any, guest: bool = False) -> None:
             seen.append(auth_details.id)
 
-        async def login(self, guest=False):
+        async def login(self, guest: bool = False) -> None:
             return None
 
-        async def close(self):
+        async def close(self) -> None:
             pass
 
-        def is_authed(self):
+        def is_authed(self) -> bool:
             return False
 
-        async def __aenter__(self):
+        async def __aenter__(self) -> None:
             return None
 
-        async def __aexit__(self, *args):
+        async def __aexit__(self, *args: object) -> None:
             pass
 
     api = FanslyAPI()
@@ -162,7 +170,7 @@ async def test_sign_in_without_a_known_account_id():
 
 
 @pytest.mark.asyncio
-async def test_a_deleted_subscription_is_named_by_its_id():
+async def test_a_deleted_subscription_is_named_by_its_id() -> None:
     """Fansly stops resolving a deleted account. It is named u<id>, as
     OnlyFans names its deleted accounts, so its real name stays an alias and
     two deleted accounts never share one username."""
@@ -175,7 +183,7 @@ async def test_a_deleted_subscription_is_named_by_its_id():
     subscription = {"status": 3, "price": 0, "createdAt": 1, "subscriptionTierId": "5"}
 
     class Requester:
-        async def json_request(self, link, *args, **kwargs):
+        async def json_request(self, link: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
             if "/subscriptions" in link:
                 return {
                     "success": True,
@@ -196,7 +204,7 @@ async def test_a_deleted_subscription_is_named_by_its_id():
         authed = FanslyAuthModel(authenticator)
         authed.get_requester = lambda: Requester()  # type: ignore[method-assign]
 
-        async def get_users(ids):
+        async def get_users(ids: list[str]) -> list[Any]:
             from ultima_scraper_api.apis.fansly.classes.user_model import UserModel
 
             return [UserModel(live, authed)] if "200" in ids else []

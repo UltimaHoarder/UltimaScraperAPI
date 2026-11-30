@@ -35,6 +35,7 @@ from ultima_scraper_api.helpers.processes import (
     run_process,
     run_process_sync,
 )
+from ultima_scraper_api.helpers.validation import is_positive_int
 
 if TYPE_CHECKING:
     import ultima_scraper_api
@@ -72,12 +73,16 @@ def _resource_limit(name: str, value: object, fallback: int) -> int:
     raw = value if value is not None else os.getenv(name)
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return fallback
-    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
-        raise TypeError(f"{name} must be a positive integer")
-    try:
-        parsed = int(raw)
-    except ValueError as exc:
-        raise ValueError(f"{name} must be a positive integer") from exc
+    # bool, float and other types are rejected with the same ValueError as
+    # a non-positive or unparsable value; callers rely on that contract.
+    parsed = 0
+    if isinstance(raw, str):
+        try:
+            parsed = int(raw)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be a positive integer") from exc
+    elif isinstance(raw, int) and not isinstance(raw, bool):
+        parsed = raw
     if parsed <= 0:
         raise ValueError(f"{name} must be a positive integer")
     return parsed
@@ -347,7 +352,7 @@ class MediaFormatter:
     def start_workers(self, n: int = 1) -> None:
         if self._closing:
             raise RuntimeError("Media formatter is shutting down")
-        if isinstance(n, bool) or n <= 0:
+        if not is_positive_int(n):
             raise ValueError("n must be a positive integer")
         self.workers.extend(
             asyncio.create_task(self.ffmpeg_worker(), name="ffmpeg_worker")

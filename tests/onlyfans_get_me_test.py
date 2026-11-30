@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -8,7 +9,8 @@ import pytest
 from ultima_scraper_api.apis.onlyfans.classes.auth_model import OnlyFansAuthModel
 
 
-def _auth(response: object):
+def _auth(response: object) -> Any:
+    """A stand-in auth model: only what get_me reads, so typed as Any."""
     return SimpleNamespace(
         user=SimpleNamespace(update_from_dict=Mock()),
         auth_session=SimpleNamespace(json_request=AsyncMock(return_value=response)),

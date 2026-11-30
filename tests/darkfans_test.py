@@ -1,6 +1,7 @@
 """DarkFans models, paging and auth, against made-up data (no network)."""
 
 import asyncio
+from collections.abc import Callable
 from contextlib import aclosing
 from types import SimpleNamespace
 from typing import Any
@@ -26,14 +27,17 @@ FASTEVO = "https://abc.c.mp2.fastevo.net"
 
 
 @pytest.fixture(autouse=True)
-def quiet_events(monkeypatch):
-    async def publish(_event):
+def quiet_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def publish(_event: Any) -> None:
         return None
 
     monkeypatch.setattr(redis_module, "publish_custom_event", publish)
 
 
-def make_authed(handler=None):
+Handler = Callable[[str, dict[str, Any] | None], dict[str, Any]]
+
+
+def make_authed(handler: Handler | None = None) -> Any:
     """An auth model whose ``call`` answers from ``handler(link, body)``."""
     authed: Any = object.__new__(DarkFansAuthModel)
     authed.users = {}
@@ -44,7 +48,7 @@ def make_authed(handler=None):
     authed.chats = None
     authed.chat_ids = {}
 
-    async def call(link, body=None):
+    async def call(link: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         authed.calls.append((link, body))
         return handler(link, body) if handler else {}
 
@@ -54,11 +58,11 @@ def make_authed(handler=None):
     return authed
 
 
-def creator(authed):
+def creator(authed: Any) -> UserModel:
     return UserModel({"type": "user", "attributes": {"id": CREATOR, "username": "creator", "creator": True}}, authed)
 
 
-def image_file(file_id):
+def image_file(file_id: str) -> dict[str, Any]:
     return {
         "fileId": file_id,
         "provider": "aws-s3",
@@ -69,7 +73,7 @@ def image_file(file_id):
     }
 
 
-def drm_video(file_id, raw_id="65f0c0ffee00000000000001"):
+def drm_video(file_id: str, raw_id: str = "65f0c0ffee00000000000001") -> dict[str, Any]:
     return {
         "fileId": file_id,
         "provider": "fastevo-drm",
@@ -82,7 +86,14 @@ def drm_video(file_id, raw_id="65f0c0ffee00000000000001"):
     }
 
 
-def post(post_id, *, files=(), post_type="free", price=None, created=1794950663):
+def post(
+    post_id: str,
+    *,
+    files: list[dict[str, Any]] | tuple[()] = (),
+    post_type: str = "free",
+    price: dict[str, Any] | None = None,
+    created: int = 1794950663,
+) -> dict[str, Any]:
     return {
         "id": post_id,
         "userId": CREATOR,
@@ -97,11 +108,11 @@ def post(post_id, *, files=(), post_type="free", price=None, created=1794950663)
     }
 
 
-def page(items, number, total_pages):
+def page(items: list[dict[str, Any]], number: int, total_pages: int) -> dict[str, Any]:
     return {"data": items, "meta": {"pagination": {"page": number, "totalPages": total_pages}}}
 
 
-def test_post_media_by_provider():
+def test_post_media_by_provider() -> None:
     authed = make_authed()
     user = creator(authed)
     free = PostModel(post("p1", files=[image_file("f-img"), drm_video("f-vid")]), user)
@@ -123,7 +134,7 @@ def test_post_media_by_provider():
     assert locked.media == [] and locked.price == 15.0 and not locked.is_bought()
 
 
-def test_message_packs_list_free_and_locked_files():
+def test_message_packs_list_free_and_locked_files() -> None:
     authed = make_authed()
     user = creator(authed)
     raw = {
@@ -162,13 +173,13 @@ def test_message_packs_list_free_and_locked_files():
 
 
 @pytest.mark.asyncio
-async def test_iter_posts_pages_to_total_pages():
+async def test_iter_posts_pages_to_total_pages() -> None:
     pages = {
         1: page([{"type": "post", "attributes": post("a")}, {"attributes": post("b")}], 1, 2),
         2: page([{"attributes": post("c")}, {"attributes": post("a")}], 2, 2),
     }
 
-    def handler(link, body):
+    def handler(link: str, body: dict[str, Any] | None) -> dict[str, Any]:
         return pages[int(link.split("page=")[1].split("&")[0])]
 
     user = creator(make_authed(handler))
@@ -181,12 +192,12 @@ async def test_iter_posts_pages_to_total_pages():
 
 
 @pytest.mark.asyncio
-async def test_iter_messages_finds_the_chat_and_stops_on_a_short_page():
+async def test_iter_messages_finds_the_chat_and_stops_on_a_short_page() -> None:
     member = {"type": "user", "attributes": {"id": CREATOR, "username": "creator"}}
     chat = {"attributes": {"id": "chat-1", "users": [{"attributes": {"id": ME}}, member], "nbUnreadMessages": 0}}
     full = [{"uuid": f"m{n}", "metadata": {"userid": CREATOR}, "timestamp": n} for n in range(50)]
 
-    def handler(link, body):
+    def handler(link: str, body: dict[str, Any] | None) -> dict[str, Any]:
         if "/messages?" in link:
             return {"data": full if "page=1&" in link else full[:3]}
         if "archived=false" in link:
@@ -205,11 +216,11 @@ async def test_iter_messages_finds_the_chat_and_stops_on_a_short_page():
 
 
 @pytest.mark.asyncio
-async def test_stories_split_live_and_pinned():
-    def story(story_id, pinned):
+async def test_stories_split_live_and_pinned() -> None:
+    def story(story_id: str, pinned: bool) -> dict[str, Any]:
         return {"attributes": {"id": story_id, "pinned": pinned, "createdAt": 1794920159, "file": drm_video(f"f-{story_id}")}}
 
-    def handler(link, body):
+    def handler(link: str, body: dict[str, Any] | None) -> dict[str, Any]:
         return page([story("s1", False), story("s2", True), story("s3", False)], 1, 1)
 
     user = creator(make_authed(handler))
@@ -222,8 +233,8 @@ async def test_stories_split_live_and_pinned():
 
 
 @pytest.mark.asyncio
-async def test_subscriptions_merge_paid_and_followed():
-    def handler(link, body):
+async def test_subscriptions_merge_paid_and_followed() -> None:
+    def handler(link: str, body: dict[str, Any] | None) -> dict[str, Any]:
         if "/subscriptions?" in link:
             rows = [
                 {"attributes": {"creatorId": CREATOR, "creatorUsername": "creator", "status": "expired", "subscribedPrice": 2250}},
@@ -248,20 +259,25 @@ async def test_subscriptions_merge_paid_and_followed():
 
 
 @pytest.mark.asyncio
-async def test_call_renews_an_expired_jwt_once(monkeypatch):
+async def test_call_renews_an_expired_jwt_once(monkeypatch: pytest.MonkeyPatch) -> None:
     import ultima_scraper_api.apis.darkfans.classes.auth_model as auth_module
 
-    answers = [(401, {"code": 401, "message": "Expired JWT Token"}, {}), (200, {"data": []}, {})]
+    answers: list[tuple[int, dict[str, Any], dict[str, str]]] = [
+        (401, {"code": 401, "message": "Expired JWT Token"}, {}),
+        (200, {"data": []}, {}),
+    ]
 
-    async def call_api(requester, link, body=None):
+    async def call_api(
+        requester: Any, link: str, body: dict[str, Any] | None = None
+    ) -> tuple[int, dict[str, Any], dict[str, str]]:
         return answers.pop(0)
 
     monkeypatch.setattr(auth_module, "call_api", call_api)
     authed: Any = object.__new__(DarkFansAuthModel)
     authed.auth_session = SimpleNamespace()
-    renewed = []
+    renewed: list[bool] = []
 
-    async def refresh_token(error=None):
+    async def refresh_token(error: Any = None) -> bool:
         renewed.append(True)
         return True
 
@@ -273,12 +289,14 @@ async def test_call_renews_an_expired_jwt_once(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_refresh_stores_the_new_tokens_once(monkeypatch):
+async def test_refresh_stores_the_new_tokens_once(monkeypatch: pytest.MonkeyPatch) -> None:
     import ultima_scraper_api.apis.darkfans.authenticator as auth_module
 
-    sent = []
+    sent: list[tuple[str, dict[str, Any] | None]] = []
 
-    async def call_api(requester, link, body=None):
+    async def call_api(
+        requester: Any, link: str, body: dict[str, Any] | None = None
+    ) -> tuple[int, dict[str, Any], dict[str, str]]:
         sent.append((link, body))
         await asyncio.sleep(0)
         return 200, {}, {"BEARER": "new-jwt", "refresh_token": "new-refresh"}
@@ -297,7 +315,7 @@ async def test_refresh_stores_the_new_tokens_once(monkeypatch):
     assert await authenticator.refresh_token() is False
 
 
-def test_request_headers_send_the_jwt_as_a_cookie():
+def test_request_headers_send_the_jwt_as_a_cookie() -> None:
     authenticator: Any = object.__new__(DarkFansAuthenticator)
     authenticator.auth_session = SimpleNamespace(headers={})
     authenticator.auth_details = AuthDetails(authorization="jwt", refresh_token="rt", user_agent="UA")
@@ -311,7 +329,7 @@ def test_request_headers_send_the_jwt_as_a_cookie():
     assert "cookie" not in authenticator.create_request_headers("https://cdn.test/x.jpg")
 
 
-def test_curl_import_reads_the_cookies():
+def test_curl_import_reads_the_cookies() -> None:
     curl = (
         "curl 'https://darkfans.com/api/v1/user/info' "
         "-H 'user-agent: Mozilla/5.0 Test' "
@@ -323,7 +341,7 @@ def test_curl_import_reads_the_cookies():
         extract_auth_details_from_curl("curl 'https://darkfans.com/' -b 'OS-USER=x'")
 
 
-def test_sign_in_round_trips_through_one_cookie_string():
+def test_sign_in_round_trips_through_one_cookie_string() -> None:
     # The backend stores a DarkFans sign-in as one cookie string.
     details = AuthDetails(cookie="BEARER=jwt.value; refresh_token=rt-value", user_agent="UA")
     assert (details.token, details.refresh_token) == ("jwt.value", "rt-value")
@@ -337,7 +355,7 @@ def test_sign_in_round_trips_through_one_cookie_string():
 
 
 @pytest.mark.asyncio
-async def test_a_cookie_string_sign_in_opens_a_session():
+async def test_a_cookie_string_sign_in_opens_a_session() -> None:
     """The stored cookie string is not a cookie jar: opening the HTTP session
     for it once failed in aiohttp ("not enough values to unpack")."""
     from ultima_scraper_api.apis.darkfans.darkfans import DarkFansAPI

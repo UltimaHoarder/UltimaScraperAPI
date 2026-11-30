@@ -20,12 +20,16 @@ def _positive_budget(name: str, value: object, default: int | None) -> int | Non
     raw = value if value is not None else os.getenv(name)
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return default
-    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
-        raise TypeError(f"{name} must be a positive integer")
-    try:
-        parsed = int(raw)
-    except ValueError as exc:
-        raise ValueError(f"{name} must be a positive integer") from exc
+    # bool, float and other types are rejected with the same ValueError as
+    # a non-positive or unparsable value; callers rely on that contract.
+    parsed = 0
+    if isinstance(raw, str):
+        try:
+            parsed = int(raw)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be a positive integer") from exc
+    elif isinstance(raw, int) and not isinstance(raw, bool):
+        parsed = raw
     if parsed <= 0:
         raise ValueError(f"{name} must be a positive integer")
     return parsed
@@ -159,8 +163,6 @@ class RedisLogHandler(logging.Handler):
                         return
                     payload = self._queue.popleft()
                 published = False
-                # publish_log_payload reports failure as False rather than
-                # raising, so only cancellation can leave this block early.
                 try:
                     if self._redis is None:
                         self._redis = get_redis()
@@ -168,6 +170,10 @@ class RedisLogHandler(logging.Handler):
                         published = await self._redis.publish_log_payload(
                             payload, channel=self.channel
                         )
+                except Exception:
+                    # A failing transport is counted below; logging it here
+                    # would feed this handler its own failure.
+                    published = False
                 finally:
                     with self._state_lock:
                         self._pending_entries -= 1

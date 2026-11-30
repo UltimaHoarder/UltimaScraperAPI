@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from ultima_scraper_api.helpers.json_values import is_json_object
 from ultima_scraper_api.managers.session_manager import consume_response_json
@@ -37,6 +37,20 @@ def parse_cookie(cookie: str) -> dict[str, str]:
         if name:
             cookies[name] = value
     return cookies
+
+
+class ExportedAuthDetails(TypedDict):
+    """AuthDetails.export(): exactly the keyword arguments AuthDetails takes."""
+
+    id: int | None
+    username: str
+    authorization: str
+    refresh_token: str
+    cookie: str
+    user_agent: str
+    email: str
+    proxy_url: str | None
+    active: bool | None
 
 
 class AuthDetails:
@@ -93,7 +107,7 @@ class AuthDetails:
             parts.append(f"refresh_token={self.refresh_token}")
         return "; ".join(parts)
 
-    def export(self):
+    def export(self) -> ExportedAuthDetails:
         return {
             "id": self.id,
             "username": self.username,

@@ -470,6 +470,8 @@ class FastevoDRM(OnlyDRM):
     # The backend must hand these streams to decrypt_file_async: neither its
     # one-pass ffmpeg decrypt nor an mp4decrypt-only peer can decrypt them.
     decrypts_own_streams = True
+    # Loaded from the player script on first use (see the crypto property).
+    _crypto: FastevoCrypto | None = None
 
     def __init__(
         self,

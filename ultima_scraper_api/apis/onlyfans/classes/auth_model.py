@@ -36,6 +36,7 @@ from ultima_scraper_api.apis.onlyfans.classes.vault import VaultListModel
 from ultima_scraper_api.apis.onlyfans.onlyfans import OnlyFansAPI
 from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
 from ultima_scraper_api.helpers.json_values import is_json_array, is_json_object
+from ultima_scraper_api.helpers.validation import is_nonnegative_int, is_positive_int
 from ultima_scraper_api.managers.redis import with_hooks
 from ultima_scraper_api.managers.session_manager import consume_response_json
 
@@ -535,7 +536,7 @@ class OnlyFansAuthModel(
         from ultima_scraper_api.helpers.concurrency import map_unordered
         from ultima_scraper_api.managers.redis import get_redis
 
-        if limit is not None and (isinstance(limit, bool) or limit < 0):
+        if limit is not None and not is_nonnegative_int(limit):
             raise ValueError("Subscription limit must be nonnegative or None")
         if limit == 0:
             return
@@ -546,7 +547,7 @@ class OnlyFansAuthModel(
                 if raw_concurrency is not None and raw_concurrency.strip()
                 else self.auth_session.get_session_manager().max_threads
             )
-        if isinstance(concurrency, bool) or concurrency <= 0:
+        if not is_positive_int(concurrency):
             raise ValueError(
                 "Subscription hydration concurrency must be a positive integer"
             )
@@ -816,7 +817,7 @@ class OnlyFansAuthModel(
 
         from ultima_scraper_api.apis.onlyfans.classes.user_model import iter_items
 
-        if limit is not None and (isinstance(limit, bool) or limit < 0):
+        if limit is not None and not is_nonnegative_int(limit):
             raise ValueError("Paid content limit must be nonnegative or None")
         # The existing upstream request size; this is not a deployment budget.
         page_size = 50

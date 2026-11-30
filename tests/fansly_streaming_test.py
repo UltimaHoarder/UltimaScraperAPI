@@ -1,8 +1,10 @@
 """Fansly's streaming methods and media, against a fake requester (no network)."""
 
+from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from datetime import datetime
 from types import SimpleNamespace
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -17,12 +19,15 @@ CREATOR = 300
 ME = 1
 
 
+Handler = Callable[[str, dict[str, str]], Any]
+
+
 class FakeRequester:
-    def __init__(self, handler):
+    def __init__(self, handler: Handler) -> None:
         self.handler = handler
         self.links: list[str] = []
 
-    async def json_request(self, link):
+    async def json_request(self, link: str) -> dict[str, Any]:
         self.links.append(link)
         parts = urlsplit(link)
         query = {k: v[0] for k, v in parse_qs(parts.query, keep_blank_values=True).items()}
@@ -30,19 +35,19 @@ class FakeRequester:
 
 
 @pytest.fixture(autouse=True)
-def quiet_events(monkeypatch):
-    async def publish(_event):
+def quiet_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def publish(_event: Any) -> None:
         return None
 
     monkeypatch.setattr(redis_module, "publish_custom_event", publish)
 
 
-def make_user(handler, user_id=CREATOR):
+def make_user(handler: Handler, user_id: int = CREATOR) -> tuple[UserModel, FakeRequester]:
     requester = FakeRequester(handler)
     settings = SimpleNamespace(media_quality=SimpleNamespace(video="source"))
     authed = SimpleNamespace(id=ME, user=SimpleNamespace(id=ME))
 
-    async def find_chat_group_id(_user):
+    async def find_chat_group_id(_user: UserModel) -> int:
         return 77
 
     authed.find_chat_group_id = find_chat_group_id
@@ -56,7 +61,7 @@ def make_user(handler, user_id=CREATOR):
     return user, requester
 
 
-def media(media_id, mimetype="video/mp4", url=True, **extra):
+def media(media_id: str, mimetype: str = "video/mp4", url: bool = True, **extra: Any) -> dict[str, Any]:
     return {
         "id": media_id,
         "type": 2 if mimetype.startswith("video") else 1,
@@ -69,8 +74,15 @@ def media(media_id, mimetype="video/mp4", url=True, **extra):
     }
 
 
-def account_media(am_id, full, *, price=0, purchased=False, preview=None):
-    flags = [{"flags": 1, "price": price}] if price else []
+def account_media(
+    am_id: str,
+    full: dict[str, Any] | None,
+    *,
+    price: int = 0,
+    purchased: bool = False,
+    preview: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    flags: list[dict[str, int]] = [{"flags": 1, "price": price}] if price else []
     return {
         "id": am_id,
         "media": full,
@@ -82,7 +94,7 @@ def account_media(am_id, full, *, price=0, purchased=False, preview=None):
     }
 
 
-async def collect(generator):
+async def collect[T](generator: AsyncGenerator[T]) -> list[T]:
     async with aclosing(generator) as values:
         return [value async for value in values]
 
@@ -90,7 +102,7 @@ async def collect(generator):
 # --- media ----------------------------------------------------------------------
 
 
-def test_media_reads_the_way_the_backend_reads_it():
+def test_media_reads_the_way_the_backend_reads_it() -> None:
     item = Media(
         media("m1", metadata='{"duration": 18.5}'),
         account_media("am1", None, price=10000),
@@ -106,7 +118,7 @@ def test_media_reads_the_way_the_backend_reads_it():
     assert Media(media("h", "application/vnd.apple.mpegurl"), {}, is_preview=False).type == "video"
 
 
-def test_price_and_purchase_state():
+def test_price_and_purchase_state() -> None:
     aggregation = {
         "accountMedia": [
             account_media("am1", media("m1"), price=5000, purchased=True),
@@ -139,10 +151,10 @@ def test_price_and_purchase_state():
 # --- posts ----------------------------------------------------------------------
 
 
-def timeline_handler(pages):
+def timeline_handler(pages: dict[str, list[tuple[str, int]]]) -> Handler:
     """pages: before-cursor -> list of (post id, account id)."""
 
-    def handler(path, query):
+    def handler(path: str, query: dict[str, str]) -> dict[str, Any]:
         assert path == f"/api/v1/timelinenew/{CREATOR}"
         posts = pages.get(query["before"], [])
         return {
@@ -157,7 +169,7 @@ def timeline_handler(pages):
 
 
 @pytest.mark.asyncio
-async def test_iter_posts_pages_by_the_oldest_id_and_skips_reposts():
+async def test_iter_posts_pages_by_the_oldest_id_and_skips_reposts() -> None:
     user, requester = make_user(
         timeline_handler(
             {
@@ -176,7 +188,7 @@ async def test_iter_posts_pages_by_the_oldest_id_and_skips_reposts():
 
 
 @pytest.mark.asyncio
-async def test_iter_posts_limit_and_archived_label():
+async def test_iter_posts_limit_and_archived_label() -> None:
     user, _ = make_user(timeline_handler({"0": [("30", CREATOR), ("29", CREATOR)]}))
     assert [p.id for p in await collect(user.iter_posts(limit=1))] == [30]
     assert await collect(user.iter_posts(label="archived")) == []
@@ -185,10 +197,10 @@ async def test_iter_posts_limit_and_archived_label():
 # --- messages -------------------------------------------------------------------
 
 
-def messages_handler(total, page_size):
+def messages_handler(total: int, page_size: int) -> Handler:
     ids = list(range(total, 0, -1))  # newest first
 
-    def handler(path, query):
+    def handler(path: str, query: dict[str, str]) -> dict[str, Any]:
         assert path == "/api/v1/message" and query["groupId"] == "77"
         before = int(query.get("before") or 0) or total + 1
         page = [i for i in ids if i < before][: int(query["limit"])]
@@ -204,7 +216,7 @@ def messages_handler(total, page_size):
 
 
 @pytest.mark.asyncio
-async def test_iter_messages_page_size_total_and_cutoff():
+async def test_iter_messages_page_size_total_and_cutoff() -> None:
     user, _ = make_user(messages_handler(7, 3))
     assert [m.id for m in await collect(user.iter_messages(limit=3))] == [7, 6, 5, 4, 3, 2, 1]
     assert [m.id for m in await collect(user.iter_messages(limit=3, max_items=4))] == [7, 6, 5, 4]
@@ -213,7 +225,7 @@ async def test_iter_messages_page_size_total_and_cutoff():
 
 
 @pytest.mark.asyncio
-async def test_get_messages_limit_is_the_total():
+async def test_get_messages_limit_is_the_total() -> None:
     user, _ = make_user(messages_handler(60, 25))
     user.scrape_manager = SimpleNamespace(scraped=SimpleNamespace())  # type: ignore[assignment]
     messages = await user.get_messages(limit=30)
@@ -224,10 +236,10 @@ async def test_get_messages_limit_is_the_total():
 
 
 @pytest.mark.asyncio
-async def test_iter_chats_pages_by_offset_and_searches():
-    seen = []
+async def test_iter_chats_pages_by_offset_and_searches() -> None:
+    seen: list[tuple[str, str]] = []
 
-    def handler(path, query):
+    def handler(path: str, query: dict[str, str]) -> dict[str, Any]:
         seen.append((query["offset"], query.get("search", "")))
         start = int(query["offset"])
         count = max(0, min(CHAT_PAGE, 30 - start))
@@ -248,8 +260,11 @@ async def test_iter_chats_pages_by_offset_and_searches():
 
 
 @pytest.mark.asyncio
-async def test_socials_use_the_backends_payload_shape():
-    user, _ = make_user(lambda *_: {})
+async def test_socials_use_the_backends_payload_shape() -> None:
+    def no_content(path: str, query: dict[str, str]) -> dict[str, Any]:
+        return {}
+
+    user, _ = make_user(no_content)
     user.socials = [
         {"providerId": "1", "handle": "someone"},
         {"providerId": "9", "handle": "toy"},

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -15,7 +16,8 @@ from ultima_scraper_api.apis.onlyfans.classes.websocket.websocket import (
 )
 
 
-def _auth(*, token: str = "old-token", url: str = "wss://example.test/ws"):
+def _auth(*, token: str = "old-token", url: str = "wss://example.test/ws") -> Any:
+    """A stand-in auth model: only what the socket reads, so typed as Any."""
     return SimpleNamespace(
         user=SimpleNamespace(ws_auth_token=token, ws_url=url),
         auth_session=SimpleNamespace(json_request=AsyncMock()),
@@ -61,30 +63,52 @@ async def test_connect_uses_type_only_auth_without_runtime_name_error(
 
 
 @pytest.mark.asyncio
-async def test_disconnect_handles_connection_closed_cleanly() -> None:
+async def test_disconnect_handles_connection_closed_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     auth = _auth()
     websocket = OnlyFansWebSocket(auth)
-    mock_socket = SimpleNamespace(
-        close=AsyncMock(side_effect=websocket_module.websockets.ConnectionClosed(None, None))
+    socket = SimpleNamespace(
+        send=AsyncMock(),
+        close=AsyncMock(side_effect=websocket_module.websockets.ConnectionClosed(None, None)),
+        state=websocket_module.State.OPEN,
     )
-    websocket._websocket = mock_socket
+    monkeypatch.setattr(
+        websocket_module.websockets, "connect", AsyncMock(return_value=socket)
+    )
+    monkeypatch.setattr(websocket, "_refresh_ws_credentials", AsyncMock())
+    monkeypatch.setattr(websocket, "_start_heartbeat", lambda: None)
+    await websocket.connect()
+    assert websocket.is_connected
 
     # Should not raise exception
     await websocket.disconnect()
-    assert websocket._websocket is None
+    assert not websocket.is_connected
 
 
 @pytest.mark.asyncio
-async def test_refresh_ws_credentials_updates_auth_model() -> None:
+async def test_connect_refreshes_ws_credentials_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     auth = _auth()
     auth.auth_session.json_request.return_value = {
         "wsAuthToken": "fresh-token",
         "wsUrl": "wss://example.test/fresh",
     }
     websocket = OnlyFansWebSocket(auth)
+    socket = SimpleNamespace(send=AsyncMock())
+    connect = AsyncMock(return_value=socket)
+    monkeypatch.setattr(websocket_module.websockets, "connect", connect)
+    monkeypatch.setattr(websocket, "_start_heartbeat", lambda: None)
 
-    await websocket._refresh_ws_credentials()
+    await websocket.connect()
 
     auth.auth_session.json_request.assert_awaited_once()
     assert auth.user.ws_auth_token == "fresh-token"
     assert auth.user.ws_url == "wss://example.test/fresh"
+    # The socket opens with the refreshed URL and token.
+    assert connect.await_args is not None
+    assert connect.await_args.args == ("wss://example.test/fresh",)
+    socket.send.assert_awaited_once_with(
+        json.dumps({"act": "connect", "token": "fresh-token"})
+    )

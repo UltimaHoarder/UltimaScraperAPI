@@ -1,5 +1,6 @@
 """LoyalFans models, paging and auth, against made-up data (no network)."""
 
+from collections.abc import Callable
 from contextlib import aclosing
 from types import SimpleNamespace
 from typing import Any
@@ -22,18 +23,21 @@ ME, CREATOR = "me-uid", "creator-uid"
 
 
 @pytest.fixture(autouse=True)
-def quiet_events(monkeypatch):
-    async def publish(_event):
+def quiet_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def publish(_event: Any) -> None:
         return None
 
     monkeypatch.setattr(redis_module, "publish_custom_event", publish)
 
 
-def when(date: str) -> dict:
+def when(date: str) -> dict[str, Any]:
     return {"date": date, "timezone_type": 3, "timezone": "UTC"}
 
 
-def make_authed(handler=None):
+Handler = Callable[[str, dict[str, Any] | None], dict[str, Any]]
+
+
+def make_authed(handler: Handler | None = None) -> Any:
     """An auth model whose ``call`` answers from ``handler(link, body)``."""
     authed: Any = object.__new__(LoyalFansAuthModel)
     authed.users = {}
@@ -42,7 +46,7 @@ def make_authed(handler=None):
     authed.get_api = lambda: authed.api  # type: ignore[assignment]
     authed.calls = []
 
-    async def call(link, body=None):
+    async def call(link: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         authed.calls.append((link, body))
         return handler(link, body) if handler else {}
 
@@ -52,12 +56,12 @@ def make_authed(handler=None):
     return authed
 
 
-def creator(authed):
+def creator(authed: Any) -> UserModel:
     return UserModel({"user": {"uid": CREATOR, "slug": "creator", "user_type": "model"}}, authed)
 
 
-def video_post(uid, *, viewable=False, date="2026-11-01 10:00:00"):
-    video = {"uid": f"v-{uid}", "duration": 30, "poster": f"https://cdn.test/{uid}.jpg"}
+def video_post(uid: str, *, viewable: bool = False, date: str = "2026-11-01 10:00:00") -> dict[str, Any]:
+    video: dict[str, Any] = {"uid": f"v-{uid}", "duration": 30, "poster": f"https://cdn.test/{uid}.jpg"}
     if viewable:
         video["video_url"] = f"https://www.loyalfans.com/endsun/videos/{uid}.mp4"
     return {
@@ -74,7 +78,7 @@ def video_post(uid, *, viewable=False, date="2026-11-01 10:00:00"):
     }
 
 
-def photo_post(uid, photos):
+def photo_post(uid: str, photos: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "uid": uid,
         "slug": f"slug-{uid}",
@@ -86,7 +90,7 @@ def photo_post(uid, photos):
     }
 
 
-def test_post_media_follow_what_the_api_reveals():
+def test_post_media_follow_what_the_api_reveals() -> None:
     authed = make_authed()
     user = creator(authed)
     locked = PostModel(video_post("p1"), user)
@@ -110,7 +114,7 @@ def test_post_media_follow_what_the_api_reveals():
         assert contract.content_problems(post) == []
 
 
-def test_message_media_are_keyed_by_message_and_index():
+def test_message_media_are_keyed_by_message_and_index() -> None:
     authed = make_authed()
     user = creator(authed)
     raw = {
@@ -136,7 +140,7 @@ def test_message_media_are_keyed_by_message_and_index():
 
 
 @pytest.mark.asyncio
-async def test_iter_posts_reads_the_timeline_then_the_store_once_each():
+async def test_iter_posts_reads_the_timeline_then_the_store_once_each() -> None:
     timeline = {
         1: ([video_post("a"), video_post("b")], {"current_page": 1, "last_page": 2}),
         # A later page repeats a promoted post from the first.
@@ -144,10 +148,11 @@ async def test_iter_posts_reads_the_timeline_then_the_store_once_each():
     }
     store = {1: ([video_post("s1")], {"current_page": 1, "last_page": 1})}
 
-    def handler(link, body):
+    def handler(link: str, body: dict[str, Any] | None) -> dict[str, Any]:
         if "/social/timeline/" in link:
             items, meta = timeline[int(link.split("page=")[1].split("&")[0])]
             return {"timeline": items, "page_meta": meta}
+        assert body is not None
         assert body["slug"] == "creator" and body["type"] == "video"
         items, meta = store[body["page"]]
         return {"list": items, "page_meta": meta}
@@ -162,13 +167,13 @@ async def test_iter_posts_reads_the_timeline_then_the_store_once_each():
 
 
 @pytest.mark.asyncio
-async def test_iter_messages_follows_mid_token():
+async def test_iter_messages_follows_mid_token() -> None:
     pages = {
         None: {"messages": [{"uid": "m3"}, {"uid": "m2"}], "mid_token": "older"},
         "older": {"messages": [{"uid": "m1"}]},
     }
 
-    def handler(link, body):
+    def handler(link: str, body: dict[str, Any] | None) -> dict[str, Any]:
         token = link.split("mid=")[1].split("&")[0] if "mid=" in link else None
         return pages[token]
 
@@ -182,11 +187,11 @@ async def test_iter_messages_follows_mid_token():
 
 
 @pytest.mark.asyncio
-async def test_stories_and_highlights():
-    def story(uid, kind="image"):
+async def test_stories_and_highlights() -> None:
+    def story(uid: str, kind: str = "image") -> dict[str, Any]:
         return {"uid": uid, "type": kind, "file": f"https://cdn.test/{uid}", "created_at": when("2026-11-12 06:36:37"), "owner": {"uid": CREATOR}}
 
-    def handler(link, body):
+    def handler(link: str, body: dict[str, Any] | None) -> dict[str, Any]:
         if link.split("?")[0].endswith("/stories"):
             assert body == {"slug": "creator"}
             return {"list": [[story("s1"), story("s2", "video")]]}
@@ -208,12 +213,12 @@ async def test_stories_and_highlights():
 
 
 @pytest.mark.asyncio
-async def test_chats_follow_page_tokens_and_filter_locally():
-    def partner(n):
+async def test_chats_follow_page_tokens_and_filter_locally() -> None:
+    def partner(n: int) -> dict[str, Any]:
         return {"partner": {"uid": f"u{n}", "slug": f"user{n}", "display_name": f"User {n}"}, "read": True}
 
-    def handler(link, body):
-        if body.get("page_token") == "next":
+    def handler(link: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        if body is not None and body.get("page_token") == "next":
             return {"conversations": [partner(3)]}
         return {"conversations": [partner(1), partner(2)], "page_token": "next"}
 
@@ -226,13 +231,14 @@ async def test_chats_follow_page_tokens_and_filter_locally():
 
 
 @pytest.mark.asyncio
-async def test_subscriptions_merge_paid_and_followed():
+async def test_subscriptions_merge_paid_and_followed() -> None:
     members = {
         "subscribed": [{"uid": "u1", "slug": "paid", "subscription_status": {"expired_at": when("2099-01-01 00:00:00"), "is_subscribed_to": True}}],
         "following": [{"uid": "u1", "slug": "paid"}, {"uid": "u2", "slug": "free"}],
     }
 
-    def handler(link, body):
+    def handler(link: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        assert body is not None
         return {"users": members[body["id"]], "page_meta": {"current_page": 1, "last_page": 1}}
 
     authed = make_authed(handler)
@@ -248,22 +254,27 @@ async def test_subscriptions_merge_paid_and_followed():
 
 
 @pytest.mark.asyncio
-async def test_call_renews_an_expired_token_once(monkeypatch):
+async def test_call_renews_an_expired_token_once(monkeypatch: pytest.MonkeyPatch) -> None:
     import ultima_scraper_api.apis.loyalfans.classes.auth_model as auth_module
 
-    answers = [(401, {"error": "token_expired"}), (200, {"success": True, "value": 1})]
-    sent = []
+    answers: list[tuple[int, dict[str, Any]]] = [
+        (401, {"error": "token_expired"}),
+        (200, {"success": True, "value": 1}),
+    ]
+    sent: list[str] = []
 
-    async def call_api(requester, link, body=None):
+    async def call_api(
+        requester: Any, link: str, body: dict[str, Any] | None = None
+    ) -> tuple[int, dict[str, Any]]:
         sent.append(link)
         return answers.pop(0)
 
     monkeypatch.setattr(auth_module, "call_api", call_api)
     authed: Any = object.__new__(LoyalFansAuthModel)
     authed.auth_session = SimpleNamespace()
-    renewed = []
+    renewed: list[Any] = []
 
-    async def refresh_token(error=None):
+    async def refresh_token(error: Any = None) -> bool:
         renewed.append(error)
         return True
 
@@ -277,7 +288,7 @@ async def test_call_renews_an_expired_token_once(monkeypatch):
     }
 
 
-def test_request_headers_carry_the_token_and_api_version():
+def test_request_headers_carry_the_token_and_api_version() -> None:
     authenticator: Any = object.__new__(LoyalFansAuthenticator)
     authenticator.auth_session = SimpleNamespace(headers={})
     authenticator.auth_details = AuthDetails(authorization="Bearer abc", user_agent="UA")

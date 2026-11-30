@@ -8,7 +8,7 @@ OF = "https://onlyfans.com/api2/v2"
 PRIVACY = "https://service.privacy.com.br"
 
 
-def test_onlyfans_content_types_are_pluralised_once():
+def test_onlyfans_content_types_are_pluralised_once() -> None:
     routes = OnlyFansRoutes()
     assert routes.like("messages", 1) == f"{OF}/messages/1/like"
     assert routes.like("post", 2) == f"{OF}/posts/2/like"
@@ -16,7 +16,7 @@ def test_onlyfans_content_types_are_pluralised_once():
     assert routes.favorite("post", 4, 9) == f"{OF}/posts/4/favorites/9"
 
 
-def test_onlyfans_subscriptions_encode_the_filter():
+def test_onlyfans_subscriptions_encode_the_filter() -> None:
     url = OnlyFansRoutes().list_subscriptions(limit=5, offset=10, sub_type="active")
     assert url == (
         f"{OF}/subscriptions/subscribes?limit=5&offset=10&type=active"
@@ -24,7 +24,7 @@ def test_onlyfans_subscriptions_encode_the_filter():
     )
 
 
-def test_onlyfans_iter_links_pages_and_trims_the_last_page():
+def test_onlyfans_iter_links_pages_and_trims_the_last_page() -> None:
     routes = OnlyFansRoutes()
     url = routes.list_chats(limit=10, offset=0)
     pages = list(routes.iter_links(url, 25, pagination_limit=10, exact_limit=True))
@@ -36,7 +36,7 @@ def test_onlyfans_iter_links_pages_and_trims_the_last_page():
     assert routes.create_links(url, 0) == []
 
 
-def test_loyalfans_routes_match_the_web_client():
+def test_loyalfans_routes_match_the_web_client() -> None:
     routes = LoyalFansRoutes()
     api = "https://www.loyalfans.com/api"
     assert routes.timeline("some one", limit=20, page=2) == (
@@ -51,7 +51,7 @@ def test_loyalfans_routes_match_the_web_client():
     assert routes.stories() == f"{api}/v2/stories?ngsw-bypass=true"
 
 
-def test_darkfans_routes_match_the_web_client():
+def test_darkfans_routes_match_the_web_client() -> None:
     routes = DarkFansRoutes()
     api = "https://darkfans.com/api/v1"
     assert routes.posts("u-1", page=2, per_page=5) == f"{api}/user/u-1/posts?page=2&perPage=5"
@@ -66,7 +66,7 @@ def test_darkfans_routes_match_the_web_client():
     assert routes.refresh_token() == f"{api}/auth/refresh"
 
 
-def test_privacy_routes_match_the_web_client():
+def test_privacy_routes_match_the_web_client() -> None:
     routes = PrivacyRoutes()
     assert routes.profile_posts("someone", skip=10, take=10) == (
         f"{PRIVACY}/timelinequeries/profile/10/10/someone"
@@ -84,7 +84,7 @@ def test_privacy_routes_match_the_web_client():
     )
 
 
-def test_privacy_video_token_inputs():
+def test_privacy_video_token_inputs() -> None:
     url = "https://video.privacy.com.br/abc123/hls/file--name.m3u8"
     assert video_file_id(url) == "abc123"
     assert video_request_headers(url, "tok") == {

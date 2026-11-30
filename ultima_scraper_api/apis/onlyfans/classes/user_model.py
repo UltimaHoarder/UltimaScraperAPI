@@ -15,6 +15,7 @@ from ultima_scraper_api.apis.onlyfans.onlyfans import OnlyFansAPI
 from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
 from ultima_scraper_api.apis.user_streamliner import StreamlinedUser
 from ultima_scraper_api.helpers.json_values import is_json_array, is_json_object
+from ultima_scraper_api.helpers.validation import is_positive_int
 from ultima_scraper_api.managers.redis import with_hooks
 from ultima_scraper_api.managers.scrape_manager import (
     ScrapeManager,
@@ -595,7 +596,7 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", OnlyFansAPI]):
         total story selection. The upstream response for one album is retained
         only while its stories are being consumed.
         """
-        if isinstance(limit, bool) or limit <= 0:
+        if not is_positive_int(limit):
             raise ValueError("Highlight page size must be a positive integer")
         if max_items is not None and max_items < 0:
             raise ValueError("max_items must be nonnegative or None")

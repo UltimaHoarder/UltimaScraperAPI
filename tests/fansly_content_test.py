@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -8,7 +9,7 @@ from ultima_scraper_api.apis.fansly.classes.post_model import PostModel
 from ultima_scraper_api.apis.fansly.classes.story_model import StoryModel
 
 
-def media_variant(height, url, mimetype="video/mp4"):
+def media_variant(height: int, url: str | None, mimetype: str = "video/mp4") -> dict[str, Any]:
     return {
         "height": height,
         "mimetype": mimetype,
@@ -17,8 +18,9 @@ def media_variant(height, url, mimetype="video/mp4"):
 
 
 @pytest.fixture(params=[PostModel, MessageModel, StoryModel, CollectionModel])
-def content(request):
-    content = object.__new__(request.param)
+def content(request: pytest.FixtureRequest) -> Any:
+    # A bare content model whose author is a stand-in, so typed as Any.
+    content: Any = object.__new__(request.param)
     settings = SimpleNamespace(media_quality=SimpleNamespace(video="720"))
     content.author = SimpleNamespace(
         get_api=lambda: SimpleNamespace(get_site_settings=lambda: settings)
@@ -39,8 +41,12 @@ def content(request):
     ],
 )
 async def test_content_media_selection(
-    content, quality, source_url, variants, expected
-):
+    content: Any,
+    quality: str,
+    source_url: str | None,
+    variants: list[int],
+    expected: str | None,
+) -> None:
     media = media_variant(2160, source_url)
     media["variants"] = [
         media_variant(height, f"https://media.test/{height}") for height in variants
@@ -51,7 +57,7 @@ async def test_content_media_selection(
     assert (parsed.geturl() if parsed is not None else None) == expected
 
 
-def test_content_uses_configured_quality(content):
+def test_content_uses_configured_quality(content: Any) -> None:
     media = media_variant(2160, "https://media.test/original")
     media["variants"] = [media_variant(720, "https://media.test/720")]
 

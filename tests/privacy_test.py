@@ -1,9 +1,14 @@
 """Privacy models, auth and HLS, against made-up data (no network)."""
 
+from __future__ import annotations
+
 import base64
 import json
+from collections.abc import Callable
 from contextlib import aclosing
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from Crypto.Cipher import AES
@@ -29,14 +34,16 @@ ME, CREATOR = 1000, 2000
 
 
 @pytest.fixture(autouse=True)
-def quiet_events(monkeypatch):
-    async def publish(_event):
+def quiet_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def publish(_event: Any) -> None:
         return None
 
     monkeypatch.setattr(redis_module, "publish_custom_event", publish)
 
 
-def make_user(requester=None, uid=CREATOR, name="creator"):
+def make_user(
+    requester: Requester | None = None, uid: int = CREATOR, name: str = "creator"
+) -> tuple[UserModel, Any]:
     authed = SimpleNamespace(id=ME, user=SimpleNamespace(id=ME), rooms={})
     user = object.__new__(UserModel)
     user.id = uid
@@ -46,7 +53,11 @@ def make_user(requester=None, uid=CREATOR, name="creator"):
     return user, authed
 
 
-def post(post_id="p-1", medias=None, price=None):
+def post(
+    post_id: str = "p-1",
+    medias: list[dict[str, Any]] | None = None,
+    price: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     return {
         "postId": post_id,
         "publishedDate": "2026-11-17T12:22:23.950Z",
@@ -59,7 +70,7 @@ def post(post_id="p-1", medias=None, price=None):
     }
 
 
-def test_users_normalize_from_every_shape():
+def test_users_normalize_from_every_shape() -> None:
     creator = normalize_user({"aid": "A-1", "uid": "7", "nickname": "Nick", "profileName": "nick7"})
     recipient = normalize_user({"id": 7, "name": "Nick", "profileName": "nick7", "isCreator": True, "guid": "A-1"})
     subscription = normalize_user({"uid": "7", "handle": "nick7"})
@@ -68,7 +79,7 @@ def test_users_normalize_from_every_shape():
     assert creator["aid"] == recipient["aid"] == "a-1"
 
 
-def test_prices_and_durations():
+def test_prices_and_durations() -> None:
     assert parse_price({"amount": 2.49, "currencyCode": "GBP"}) == (2.49, "GBP")
     assert parse_price(1.5) == (1.5, None)
     assert parse_price(None) == (0.0, None)
@@ -78,7 +89,7 @@ def test_prices_and_durations():
     assert parse_duration("") is None
 
 
-def test_post_is_storable_and_keeps_string_ids():
+def test_post_is_storable_and_keeps_string_ids() -> None:
     user, _ = make_user()
     item = PostModel(
         post(
@@ -99,7 +110,7 @@ def test_post_is_storable_and_keeps_string_ids():
     assert contract.content_problems(item) == []
 
 
-def test_message_author_and_resolved_files():
+def test_message_author_and_resolved_files() -> None:
     user, authed = make_user()
     authed.user = SimpleNamespace(id=ME)
     raw = {
@@ -126,19 +137,22 @@ def test_message_author_and_resolved_files():
 
 
 class Requester:
-    def __init__(self, handler):
+    def __init__(self, handler: Callable[[str], Any]) -> None:
         self.handler = handler
-        self.links = []
+        self.links: list[str] = []
 
-    async def json_request(self, link):
+    async def json_request(self, link: str) -> Any:
         self.links.append(link)
         return self.handler(link)
 
 
 @pytest.mark.asyncio
-async def test_iter_posts_pages_by_skip():
+async def test_iter_posts_pages_by_skip() -> None:
     pages = {0: [post(f"p{i}") for i in range(10)], 10: [post("p10")]}
-    requester = Requester(lambda link: {"items": pages.get(int(link.split("/profile/")[1].split("/")[0]), [])})
+    def handler(link: str) -> dict[str, Any]:
+        return {"items": pages.get(int(link.split("/profile/")[1].split("/")[0]), [])}
+
+    requester = Requester(handler)
     user, _ = make_user(requester)
     async with aclosing(user.iter_posts()) as values:
         posts = [p async for p in values]
@@ -147,13 +161,13 @@ async def test_iter_posts_pages_by_skip():
 
 
 @pytest.mark.asyncio
-async def test_iter_messages_pages_back_by_sent_at():
-    newest_first = [
+async def test_iter_messages_pages_back_by_sent_at() -> None:
+    newest_first: list[dict[str, Any]] = [
         {"_id": f"m{i}", "senderId": CREATOR, "sentAt": f"2026-11-0{i}T00:00:00.000Z"}
         for i in range(5, 0, -1)
     ]
 
-    def handler(link):
+    def handler(link: str) -> list[dict[str, Any]]:
         if "minorSentAt=" not in link:
             return newest_first[:3]
         before = link.split("minorSentAt=")[1]
@@ -162,7 +176,7 @@ async def test_iter_messages_pages_back_by_sent_at():
     user, authed = make_user(Requester(handler))
     authed.rooms[CREATOR] = "room-1"
 
-    async def find_room_id(_user):
+    async def find_room_id(_user: UserModel) -> str:
         return "room-1"
 
     authed.find_room_id = find_room_id
@@ -172,7 +186,7 @@ async def test_iter_messages_pages_back_by_sent_at():
 
 
 @pytest.mark.asyncio
-async def test_chats_page_until_repeat_and_filter_locally():
+async def test_chats_page_until_repeat_and_filter_locally() -> None:
     rooms = [
         {"roomId": f"r{i}", "recipient": {"id": i, "profileName": f"user{i}", "name": f"User {i}"}}
         for i in range(1, 4)
@@ -180,11 +194,16 @@ async def test_chats_page_until_repeat_and_filter_locally():
     authed = object.__new__(PrivacyAuthModel)
     authed.users = {}
     authed.rooms = {}
-    # The server keeps answering page 1's rooms past the end.
-    authed.get_requester = lambda: Requester(lambda link: {"rooms": rooms})  # type: ignore[assignment]
-    authed.resolve_user = lambda raw: SimpleNamespace(  # type: ignore[assignment]
-        id=raw["id"], username=raw["profileName"], name=raw["name"]
-    )
+
+    def same_rooms(link: str) -> dict[str, Any]:
+        # The server keeps answering page 1's rooms past the end.
+        return {"rooms": rooms}
+
+    def resolve_user(raw: dict[str, Any]) -> SimpleNamespace:
+        return SimpleNamespace(id=raw["id"], username=raw["profileName"], name=raw["name"])
+
+    authed.get_requester = lambda: Requester(same_rooms)  # type: ignore[assignment]
+    authed.resolve_user = resolve_user  # type: ignore[assignment]
     async with aclosing(authed.iter_chats()) as values:
         assert [c.room_id for c in [c async for c in values]] == ["r1", "r2", "r3"]
     async with aclosing(authed.iter_chats(query="user2")) as values:
@@ -192,7 +211,7 @@ async def test_chats_page_until_repeat_and_filter_locally():
     assert authed.rooms == {1: "r1", 2: "r2", 3: "r3"}
 
 
-def test_token_claims_are_read_without_verification():
+def test_token_claims_are_read_without_verification() -> None:
     payload = base64.urlsafe_b64encode(json.dumps({"uid": "77", "profile_name": "me"}).encode()).rstrip(b"=")
     assert token_claims(f"h.{payload.decode()}.s") == {"uid": "77", "profile_name": "me"}
     assert token_claims("not-a-jwt") == {}
@@ -208,7 +227,7 @@ def encrypt(data: bytes, sequence: int) -> bytes:
     return AES.new(KEY, AES.MODE_CBC, sequence.to_bytes(16, "big")).encrypt(data + bytes([pad]) * pad)
 
 
-def test_playlists_parse_variants_keys_and_sequence():
+def test_playlists_parse_variants_keys_and_sequence() -> None:
     master = parse_playlist(
         "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=640x360\nlow.m3u8\n"
         "#EXT-X-STREAM-INF:BANDWIDTH=4000000,CODECS=\"avc1,mp4a\"\nhigh.m3u8\n",
@@ -226,7 +245,7 @@ def test_playlists_parse_variants_keys_and_sequence():
 
 
 @pytest.mark.asyncio
-async def test_iter_video_sends_token_headers_and_refreshes_once():
+async def test_iter_video_sends_token_headers_and_refreshes_once() -> None:
     files = {
         "https://video.test/f1/hls/master.m3u8": b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n",
         "https://video.test/f1/hls/v.m3u8": (
@@ -238,13 +257,13 @@ async def test_iter_video_sends_token_headers_and_refreshes_once():
         "https://video.test/f1/hls/s1.ts": encrypt(b"segment-1", 1),
     }
     tokens = iter(["old", "new"])
-    seen = []
+    seen: list[tuple[str, str, str]] = []
 
-    async def token_source(file_id):
+    async def token_source(file_id: str) -> str | None:
         assert file_id == "f1"
         return next(tokens)
 
-    async def fetch(url, headers):
+    async def fetch(url: str, headers: dict[str, str]) -> tuple[int, bytes]:
         seen.append((url.rsplit("/", 1)[1], headers["content"], headers["x-content-uri"]))
         if url.endswith("s1.ts") and headers["content"] == "old":
             return 423, b""  # the first token expired mid-download
@@ -257,11 +276,11 @@ async def test_iter_video_sends_token_headers_and_refreshes_once():
 
 
 @pytest.mark.asyncio
-async def test_iter_video_without_a_token_fails_clearly():
-    async def token_source(_file_id):
+async def test_iter_video_without_a_token_fails_clearly() -> None:
+    async def token_source(_file_id: str) -> str | None:
         return None
 
-    async def fetch(_url, _headers):
+    async def fetch(_url: str, _headers: dict[str, str]) -> tuple[int, bytes]:
         raise AssertionError("must not fetch")
 
     with pytest.raises(HlsError, match="No video token"):
@@ -269,7 +288,7 @@ async def test_iter_video_without_a_token_fails_clearly():
             [c async for c in chunks]
 
 
-def test_only_video_playlists_need_the_site_downloader():
+def test_only_video_playlists_need_the_site_downloader() -> None:
     authed = object.__new__(PrivacyAuthModel)
     assert is_video_playlist("https://video.privacy.com.br/f1/hls/master.m3u8?x=1")
     assert not is_video_playlist("https://cdn.privacy.com.br/image.jpg")
@@ -278,15 +297,15 @@ def test_only_video_playlists_need_the_site_downloader():
 
 
 @pytest.mark.asyncio
-async def test_save_video_remuxes_an_mp4_destination(tmp_path, monkeypatch):
-    calls = []
+async def test_save_video_remuxes_an_mp4_destination(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str, str]] = []
 
-    async def download_video(_authed, url, destination):
+    async def download_video(_authed: Any, url: str, destination: Path) -> Path:
         calls.append(("download", url, destination.name))
         destination.write_bytes(b"ts")
         return destination
 
-    async def remux_to_mp4(source, destination):
+    async def remux_to_mp4(source: Path, destination: Path) -> Path:
         calls.append(("remux", source.name, destination.name))
         destination.write_bytes(source.read_bytes() + b"->mp4")
         return destination
@@ -304,7 +323,7 @@ async def test_save_video_remuxes_an_mp4_destination(tmp_path, monkeypatch):
     assert calls == [("download", url, "clip.ts")]
 
 
-def test_media_files_are_requested_from_the_site():
+def test_media_files_are_requested_from_the_site() -> None:
     from ultima_scraper_api.apis.privacy.urls import media_request_headers
 
     expected = {"Referer": "https://privacy.com.br/", "Origin": "https://privacy.com.br"}

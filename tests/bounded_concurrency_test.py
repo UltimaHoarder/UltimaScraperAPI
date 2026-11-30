@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from contextlib import aclosing
+from typing import Any
 
 import pytest
 
@@ -83,14 +85,14 @@ async def test_consumer_backpressure_and_exact_completion() -> None:
 async def test_early_close_releases_synchronous_generator_resources() -> None:
     closed = False
 
-    def inputs():
+    def inputs() -> Iterator[int]:
         nonlocal closed
         try:
             yield from range(100)
         finally:
             closed = True
 
-    async def work(value):
+    async def work(value: int) -> int:
         return value
 
     source = inputs()
@@ -124,7 +126,8 @@ async def test_failure_cancels_siblings_and_preserves_original_exception() -> No
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("limit", [0, -1, True, 1.5])
-async def test_invalid_limit_is_rejected(limit) -> None:
+async def test_invalid_limit_is_rejected(limit: Any) -> None:
+    # Deliberately not an int: the runtime check is what is under test.
     async def work(item: int) -> int:
         return item
 

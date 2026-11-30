@@ -7,7 +7,10 @@ from typing import Any, ClassVar, Self
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from aiohttp import RequestInfo
 from aiohttp.client_exceptions import ClientResponseError
+from multidict import CIMultiDict, CIMultiDictProxy
+from yarl import URL
 
 from ultima_scraper_api.managers.session_manager import AuthedSession, SessionManager
 
@@ -43,6 +46,23 @@ class DummySessionManager:
         self.time2sleep = 0
 
 
+def dummy_auth(guest: bool = False) -> Any:
+    """A stand-in for a site authenticator (only what AuthedSession reads)."""
+    return DummyAuth(guest=guest)
+
+
+# These tests need no site API.
+NO_API: Any = None
+
+# Request metadata for ClientResponseErrors raised by fake responses.
+REQUEST_INFO = RequestInfo(
+    url=URL("https://onlyfans.com/api2/v2/users/me"),
+    method="GET",
+    headers=CIMultiDictProxy(CIMultiDict[str]()),
+    real_url=URL("https://onlyfans.com/api2/v2/users/me"),
+)
+
+
 class ProxyTimeoutError(Exception):
     pass
 
@@ -50,13 +70,14 @@ class ProxyTimeoutError(Exception):
 def make_authed_session(
     max_attempts: int = 3, guest: bool = False
 ) -> AuthedSession:
-    auth = DummyAuth(guest=guest)
+    auth = dummy_auth(guest=guest)
     with patch.object(
         AuthedSession,
         "create_client_session",
         return_value=SimpleNamespace(),
     ):
-        session = AuthedSession(auth, DummySessionManager(max_attempts))
+        session_manager: Any = DummySessionManager(max_attempts)
+        session = AuthedSession(auth, session_manager)
     return session
 
 
@@ -111,11 +132,11 @@ async def test_json_request_returns_error_payload_when_retries_exhausted() -> No
 
 @pytest.mark.asyncio
 async def test_per_route_rate_limiting_isolation() -> None:
-    sm = SessionManager(api=None)
+    sm = SessionManager(api=NO_API)
     sm.check_route_rate_limit = AsyncMock()
 
-    auth_a = DummyAuth()
-    auth_b = DummyAuth()
+    auth_a = dummy_auth()
+    auth_b = dummy_auth()
 
     with patch.object(
         AuthedSession, "create_client_session", return_value=SimpleNamespace()
@@ -134,7 +155,7 @@ async def test_per_route_rate_limiting_isolation() -> None:
         json=AsyncMock(return_value={"ok": True}),
     )
     err_429 = ClientResponseError(
-        request_info=None, history=(), status=429, message="Too Many Requests"
+        request_info=REQUEST_INFO, history=(), status=429, message="Too Many Requests"
     )
 
     session_a.active_session.get = AsyncMock(side_effect=[err_429, resp_success])
@@ -162,7 +183,7 @@ async def test_per_route_rate_limiting_isolation() -> None:
 
 @pytest.mark.asyncio
 async def test_session_manager_backward_compatibility() -> None:
-    sm = SessionManager(api=None)
+    sm = SessionManager(api=NO_API)
     sm.check_route_rate_limit = AsyncMock()
 
     assert sm.rate_limit_check is False
@@ -183,13 +204,11 @@ async def test_session_manager_backward_compatibility() -> None:
 
 @pytest.mark.asyncio
 async def test_authed_session_429_triggers_route_mark() -> None:
-    from aiohttp import RequestInfo
-    from yarl import URL
 
-    sm = SessionManager(api=None)
+    sm = SessionManager(api=NO_API)
     sm.check_route_rate_limit = AsyncMock()
 
-    auth = DummyAuth()
+    auth = dummy_auth()
     with patch.object(
         AuthedSession, "create_client_session", return_value=SimpleNamespace()
     ):
@@ -198,12 +217,7 @@ async def test_authed_session_429_triggers_route_mark() -> None:
     session.get_route_key = lambda: "http://proxy-x:8080"
     session.get_current_proxy_info = lambda: None
 
-    req_info = RequestInfo(
-        url=URL("https://onlyfans.com/api2/v2/users/me"),
-        method="GET",
-        headers={},
-        real_url=URL("https://onlyfans.com/api2/v2/users/me"),
-    )
+    req_info = REQUEST_INFO
     err_429 = ClientResponseError(
         request_info=req_info, history=(), status=429, message="Too Many Requests"
     )
@@ -246,8 +260,8 @@ def test_route_key_generation() -> None:
     import python_socks
     from aiohttp_socks import ProxyInfo
 
-    sm = SessionManager(api=None)
-    auth = DummyAuth()
+    sm = SessionManager(api=NO_API)
+    auth = dummy_auth()
     with patch.object(
         AuthedSession, "create_client_session", return_value=SimpleNamespace()
     ):
@@ -266,7 +280,7 @@ def test_route_key_generation() -> None:
 
 @pytest.mark.asyncio
 async def test_check_route_rate_limit_probe_clears_flag() -> None:
-    sm = SessionManager(api=None)
+    sm = SessionManager(api=NO_API)
     route = "http://user:pass@127.0.0.1:8080"
     sm._route_rate_limited[route] = True
 
@@ -358,7 +372,7 @@ class _ProbeSession:
 
 @pytest.mark.asyncio
 async def test_anonymous_probe_clears_a_route_on_400() -> None:
-    sm = SessionManager(api=None)
+    sm = SessionManager(api=NO_API)
     route = "http://user:pass@192.0.2.1:8080"
     # A POST 429 records no probe, so the checker falls back to anonymous /init.
     sm._route_rate_limited[route] = True
@@ -383,15 +397,16 @@ async def test_anonymous_probe_clears_a_route_on_400() -> None:
 
 @pytest.mark.asyncio
 async def test_requester_probe_stays_limited_on_400() -> None:
-    sm = SessionManager(api=None)
+    sm = SessionManager(api=NO_API)
     route = "http://user:pass@192.0.2.1:8080"
     sm._route_rate_limited[route] = True
     statuses = [400, 200]
     requester = MagicMock()
     requester.create_json_request_headers.return_value = {}
-    requester.active_session = SimpleNamespace(
-        closed=False, get=lambda _url, **_kwargs: _ProbeResponse(statuses.pop(0))
-    )
+    def probe_get(_url: str, **_kwargs: Any) -> _ProbeResponse:
+        return _ProbeResponse(statuses.pop(0))
+
+    requester.active_session = SimpleNamespace(closed=False, get=probe_get)
     sm._route_rate_limit_probes[route] = (requester, "https://onlyfans.com/api2/v2/users/1")
 
     with patch(
@@ -407,8 +422,8 @@ async def test_requester_probe_stays_limited_on_400() -> None:
 
 @pytest.mark.asyncio
 async def test_guest_session_uses_fast_failing_socket_timeout() -> None:
-    sm = SessionManager(api=None)
-    auth = DummyAuth(guest=True)
+    sm = SessionManager(api=NO_API)
+    auth = dummy_auth(guest=True)
     with patch("ultima_scraper_api.managers.session_manager.ClientSession") as mock_cs:
         AuthedSession(auth, sm)
         mock_cs.assert_called_once()
@@ -422,7 +437,7 @@ async def test_guest_session_uses_fast_failing_socket_timeout() -> None:
 
 @pytest.mark.asyncio
 async def test_guest_session_respects_configured_lookup_timeout() -> None:
-    api = SimpleNamespace(
+    api: Any = SimpleNamespace(
         config=SimpleNamespace(
             settings=SimpleNamespace(
                 network=SimpleNamespace(
@@ -433,7 +448,7 @@ async def test_guest_session_respects_configured_lookup_timeout() -> None:
         )
     )
     sm = SessionManager(api=api)
-    auth = DummyAuth(guest=True)
+    auth = dummy_auth(guest=True)
     with patch("ultima_scraper_api.managers.session_manager.ClientSession") as mock_cs:
         AuthedSession(auth, sm)
         mock_cs.assert_called_once()
@@ -454,8 +469,8 @@ async def test_guest_session_respects_env_var_timeouts(
     monkeypatch.setenv("ULTIMA_GUEST_SOCK_CONNECT_TIMEOUT", "2.0")
     monkeypatch.setenv("ULTIMA_GUEST_SOCK_READ_TIMEOUT", "3.0")
 
-    sm = SessionManager(api=None)
-    auth = DummyAuth(guest=True)
+    sm = SessionManager(api=NO_API)
+    auth = dummy_auth(guest=True)
     with patch("ultima_scraper_api.managers.session_manager.ClientSession") as mock_cs:
         AuthedSession(auth, sm)
         mock_cs.assert_called_once()
@@ -469,8 +484,8 @@ async def test_guest_session_respects_env_var_timeouts(
 
 @pytest.mark.asyncio
 async def test_non_guest_session_retains_standard_timeout() -> None:
-    sm = SessionManager(api=None)
-    auth = DummyAuth(guest=False)
+    sm = SessionManager(api=NO_API)
+    auth = dummy_auth(guest=False)
     with patch("ultima_scraper_api.managers.session_manager.ClientSession") as mock_cs:
         AuthedSession(auth, sm)
         mock_cs.assert_called_once()
@@ -536,7 +551,7 @@ def _guest_429_response() -> AsyncMock:
     response.json = AsyncMock(return_value={})
     response.raise_for_status = MagicMock(
         side_effect=ClientResponseError(
-            request_info=SimpleNamespace(real_url="https://onlyfans.com/api2/v2/users/me"),
+            request_info=REQUEST_INFO,
             history=(),
             status=429,
             message="Too Many Requests",
@@ -633,6 +648,7 @@ async def test_guest_responses_steer_the_route_rate() -> None:
         with pytest.raises(ClientResponseError):
             await session.request("https://onlyfans.com/api2/v2/users/1")
         limiter = session._route_limiter()
+        assert limiter is not None and limiter._last_cut is not None
         assert limiter.rate == pytest.approx(10.0 * sm.GUEST_RATE_CUT)
         limiter._last_cut -= sm.GUEST_RATE_HOLD_SECONDS + 10  # the hold has passed
         session.active_session.get = AsyncMock(return_value=ok)
@@ -717,17 +733,17 @@ async def test_guest_sends_hold_the_proxy_permit_only_on_the_wire() -> None:
     ok.status, ok.content, ok.content_type = 404, b"", None
     ok.raise_for_status = MagicMock()
 
-    async def send(url, headers=None):
+    async def send(url: str, headers: dict[str, str] | None = None) -> AsyncMock:
         events.append(("send", url))
         return ok
 
     guest = make_authed_session(guest=True)
     guest.auth.auth_details.proxy_url = "http://user:pw@1.2.3.4:8080"
     guest.session_manager.mark_route_rate_limited = MagicMock()
-    guest.active_session.get = send
+    guest.active_session.get = AsyncMock(side_effect=send)
     authed = make_authed_session(guest=False)
     authed.auth.auth_details.proxy_url = "http://user:pw@1.2.3.4:8080"
-    authed.active_session.get = send
+    authed.active_session.get = AsyncMock(side_effect=send)
     sm.configure_guest_route_permits(permit)
     try:
         await guest.request("https://onlyfans.com/api2/v2/users/1")
@@ -755,7 +771,9 @@ async def test_guest_sends_hold_the_proxy_permit_only_on_the_wire() -> None:
         sm.configure_guest_route_permits(None)
 
 
-def test_route_burst_is_configurable_and_keeps_the_average_rate(monkeypatch) -> None:
+def test_route_burst_is_configurable_and_keeps_the_average_rate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from ultima_scraper_api.managers import session_manager as sm
 
     monkeypatch.delenv("ULTIMA_GUEST_ROUTE_BURST_SECONDS", raising=False)
@@ -776,9 +794,17 @@ def test_route_burst_is_configurable_and_keeps_the_average_rate(monkeypatch) -> 
 
 
 def test_guest_lookup_timeout_resolves_proxy_then_group_then_network() -> None:
-    from ultima_scraper_api.config import Network, Proxy, resolve_guest_lookup_timeout
+    from ultima_scraper_api.config import (
+        Network,
+        Proxy,
+        ProxyGroupSettings,
+        resolve_guest_lookup_timeout,
+    )
 
-    network = Network(guest_lookup_timeout=4.0, proxy_groups={"Proton": {"guest_lookup_timeout": 7.5}})
+    network = Network(
+        guest_lookup_timeout=4.0,
+        proxy_groups={"Proton": ProxyGroupSettings(guest_lookup_timeout=7.5)},
+    )
     assert resolve_guest_lookup_timeout(network, Proxy(url="x", group="Proton", guest_lookup_timeout=9)) == 9.0
     assert resolve_guest_lookup_timeout(network, Proxy(url="x", group=" Proton ")) == 7.5
     assert resolve_guest_lookup_timeout(network, Proxy(url="x", group="Other")) == 4.0
