@@ -14,6 +14,7 @@ from ultima_scraper_api.apis.loyalfans.classes.subscription_model import (
 from ultima_scraper_api.apis.loyalfans.classes.user_model import UserModel
 from ultima_scraper_api.apis.loyalfans.urls import APIRoutes
 from ultima_scraper_api.apis.pagination import paginate
+from ultima_scraper_api.helpers.json_values import is_json_object
 from ultima_scraper_api.helpers.site_ids import native_id_to_db_id
 
 if TYPE_CHECKING:
@@ -83,7 +84,7 @@ class LoyalFansAuthModel(
     def resolve_user(self, user_dict: dict[str, Any]) -> UserModel:
         """The cached user for this user object (merged), or a new one."""
         raw = user_dict.get("user") if isinstance(user_dict.get("user"), dict) else user_dict
-        uid = raw.get("uid") if isinstance(raw, dict) else None
+        uid = raw.get("uid") if is_json_object(raw) else None
         user = self.users.get(native_id_to_db_id(str(uid))) if uid else None
         if user is None:
             return UserModel(user_dict, self)
@@ -109,7 +110,7 @@ class LoyalFansAuthModel(
         """The signed-in account again (GET /auth/user/me)."""
         result = await self.call(APIRoutes().me())
         me = result.get("response")
-        if not isinstance(me, dict) or not me:
+        if not is_json_object(me) or not me:
             return None
         self.user.merge(me)
         self.update()
@@ -143,7 +144,7 @@ class LoyalFansAuthModel(
             return None
         result = await self.call(APIRoutes().profile(str(identifier)))
         data = result.get("data")
-        if not isinstance(data, dict) or not isinstance(data.get("user"), dict):
+        if not is_json_object(data) or not isinstance(data.get("user"), dict):
             return None
         return self.resolve_user(data)
 
@@ -169,7 +170,7 @@ class LoyalFansAuthModel(
 
     async def iter_list_users(
         self, list_id: int | str, *, max_items: int | None = None
-    ) -> AsyncGenerator[UserModel, None]:
+    ) -> AsyncGenerator[UserModel]:
         """Members of one list; ``list_id`` is an id or a system list's name."""
 
         async def page(number: int) -> tuple[list[Any], dict[str, Any]]:
@@ -241,7 +242,7 @@ class LoyalFansAuthModel(
         *,
         query: str | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[ChatModel, None]:
+    ) -> AsyncGenerator[ChatModel]:
         """Conversations newest first; ``query`` keeps partners whose name matches.
 
         The conversations route has no search parameter, so ``query`` filters
@@ -254,7 +255,7 @@ class LoyalFansAuthModel(
             if token:
                 body["page_token"] = token
             result = await self.call(APIRoutes().conversations(), body)
-            raw = result.get("conversations") or []
+            raw: list[Any] = result.get("conversations") or []
             chats = [ChatModel(item, self.resolve_user(item["partner"])) for item in raw]
             return chats, (result.get("page_token") or None) if raw else None
 

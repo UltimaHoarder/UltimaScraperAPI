@@ -14,6 +14,7 @@ from ultima_scraper_api.apis.darkfans.classes.subscription_model import (
 )
 from ultima_scraper_api.apis.darkfans.classes.user_model import UserModel
 from ultima_scraper_api.apis.darkfans.urls import APIRoutes
+from ultima_scraper_api.helpers.json_values import is_json_object
 from ultima_scraper_api.helpers.site_ids import native_id_to_db_id
 
 if TYPE_CHECKING:
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
         AuthDetails,
     )
     from ultima_scraper_api.apis.darkfans.darkfans import DarkFansAPI  # noqa: F401
+    from ultima_scraper_api.apis.darkfans.fastevo import FastevoDRM
 
 LIST_PAGE = 50
 CHAT_PAGE = 50
@@ -98,8 +100,11 @@ class DarkFansAuthModel(
 
     # --- media -----------------------------------------------------------------------
 
+    # Created on first use by the drm property.
+    _drm: FastevoDRM | None
+
     @property
-    def drm(self):
+    def drm(self) -> FastevoDRM | None:
         """Fastevo playback for DRM videos (None without mp4decrypt/mp4dump)."""
         if not hasattr(self, "_drm"):
             from ultima_scraper_api.apis.darkfans.fastevo import FastevoDRM
@@ -114,7 +119,7 @@ class DarkFansAuthModel(
         return self._drm
 
     @drm.setter
-    def drm(self, value) -> None:
+    def drm(self, value: FastevoDRM | None) -> None:
         self._drm = value
 
     def media_request_headers(self, url: str) -> dict[str, str]:
@@ -179,13 +184,14 @@ class DarkFansAuthModel(
         """The account's user lists (as the API gives them)."""
         if refresh or not self.lists:
             result = await self.call(APIRoutes().user_lists(self.user.uid))
-            self.lists = [attributes(item) for item in result.get("data") or []]
+            raw_lists: list[Any] = result.get("data") or []
+            self.lists = [attributes(item) for item in raw_lists]
         lists = self.lists[offset:]
         return lists[:limit] if limit is not None else lists
 
     async def iter_list_users(
         self, list_id: str, *, max_items: int | None = None
-    ) -> AsyncGenerator[UserModel, None]:
+    ) -> AsyncGenerator[UserModel]:
         """Members of one list."""
 
         async def page(number: int) -> tuple[list[Any], dict[str, Any]]:
@@ -196,9 +202,9 @@ class DarkFansAuthModel(
             async for raw in values:
                 item = attributes(raw)
                 member = item.get("user")
-                yield self.resolve_user(member if isinstance(member, dict) else item)
+                yield self.resolve_user(member if is_json_object(member) else item)
 
-    async def iter_followees(self, *, max_items: int | None = None) -> AsyncGenerator[UserModel, None]:
+    async def iter_followees(self, *, max_items: int | None = None) -> AsyncGenerator[UserModel]:
         """Creators the account follows (free)."""
 
         async def page(number: int) -> tuple[list[Any], dict[str, Any]]:
@@ -208,7 +214,7 @@ class DarkFansAuthModel(
         async with aclosing(numbered_pages(page, per_page=LIST_PAGE, max_items=max_items)) as values:
             async for raw in values:
                 user = attributes(raw).get("user")
-                if isinstance(user, dict):
+                if is_json_object(user):
                     yield self.resolve_user(user)
 
     async def get_subscriptions(
@@ -292,7 +298,7 @@ class DarkFansAuthModel(
         *,
         query: str | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[ChatModel, None]:
+    ) -> AsyncGenerator[ChatModel]:
         """Chats, latest activity first: open ones, then archived ones.
 
         ``query`` keeps partners whose name matches (filtered locally).
@@ -320,10 +326,11 @@ class DarkFansAuthModel(
                         return
 
     def _chat(self, raw: dict[str, Any]) -> ChatModel | None:
+        users: list[Any] = raw.get("users") or []
         partner = next(
             (
                 attributes(item)
-                for item in raw.get("users") or []
+                for item in users
                 if attributes(item).get("id") not in (None, self.user.uid)
             ),
             None,

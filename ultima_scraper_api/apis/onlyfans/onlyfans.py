@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -22,6 +23,7 @@ from ultima_scraper_api.config import UltimaScraperAPIConfig
 from ultima_scraper_api.managers.websocket_manager import WebSocketManager
 
 if TYPE_CHECKING:
+    import ultima_scraper_api
     from ultima_scraper_api.apis.onlyfans.classes.auth_model import OnlyFansAuthModel
     from ultima_scraper_api.apis.onlyfans.classes.user_model import UserModel
 
@@ -260,7 +262,7 @@ class OnlyFansAPI(StreamlinedAPI):
             if not auth.is_authed():
                 await self.remove_auth(auth)
 
-    async def remove_auth(self, auth: "OnlyFansAuthModel"):
+    async def remove_auth(self, auth: "ultima_scraper_api.auth_types") -> None:
         await asyncio.gather(
             self.websocket_manager.close_connection(f"onlyfans_{auth.id}"),
             super().remove_auth(auth),
@@ -310,7 +312,7 @@ class OnlyFansAPI(StreamlinedAPI):
             self.Highlights: dict[int, HighlightModel] = {}
             self.Posts: dict[int, PostModel] = {}
 
-        def __iter__(self):
+        def __iter__(self) -> Iterator[tuple[str, Any]]:
             yield from self.__dict__.items()
 
         def get_keys(self):

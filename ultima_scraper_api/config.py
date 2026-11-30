@@ -7,6 +7,8 @@ from typing import Any, Self
 from platformdirs import user_config_dir
 from pydantic import BaseModel, Field
 
+from ultima_scraper_api.helpers.json_values import is_json_object
+
 
 class Webhook(BaseModel):
     url: str | None = None
@@ -55,11 +57,11 @@ def resolve_guest_lookup_timeout(network: Any, proxy: Any = None) -> float | Non
 
 def _proxy_group_settings(network: Any, proxy: Any) -> Any:
     group = str(getattr(proxy, "group", None) or "").strip()
-    groups = getattr(network, "proxy_groups", None) or {}
-    if not group or not isinstance(groups, dict):
+    groups: dict[str, Any] = getattr(network, "proxy_groups", None) or {}
+    if not group or not is_json_object(groups):
         return None
     settings = groups.get(group)
-    return ProxyGroupSettings(**settings) if isinstance(settings, dict) else settings
+    return ProxyGroupSettings(**settings) if is_json_object(settings) else settings
 
 
 class Network(BaseModel):

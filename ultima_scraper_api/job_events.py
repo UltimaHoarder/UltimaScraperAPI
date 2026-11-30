@@ -9,10 +9,9 @@ its workers can share a single source of truth.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, ClassVar, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -208,7 +207,7 @@ class DownloadResultItem(BaseModel):
     media_id: int
     content_id: int | None = None
     status: Literal["downloaded", "skipped", "failed"]
-    errors: list[DownloadError] = Field(default_factory=list)
+    errors: list[DownloadError] = Field(default_factory=list[DownloadError])
     path: str | None = None
     url: str | None = None
     bytes_written: int = 0
@@ -239,7 +238,13 @@ class DownloadResultItem(BaseModel):
         )
 
 
-class BaseJobEvent(BaseModel):
+def _isoformat(value: datetime) -> str:
+    return value.isoformat()
+
+
+# frozen is a class keyword (not a Config entry) so type checkers see the
+# fields as read-only, which lets subclasses narrow ``event`` to a Literal.
+class BaseJobEvent(BaseModel, frozen=True, json_encoders={datetime: _isoformat}):
     """Base class for all job system events."""
 
     event: str
@@ -252,14 +257,8 @@ class BaseJobEvent(BaseModel):
         default=None, description="Task identifier (None for job-level events)"
     )
 
-    class Config:
-        frozen = True
-        json_encoders: ClassVar[dict[type, Callable[[Any], str]]] = {
-            datetime: lambda v: v.isoformat()
-        }
 
-
-class TaskProgressEvent(BaseJobEvent):
+class TaskProgressEvent(BaseJobEvent, frozen=True):
     """Generic task execution progress event."""
 
     event: Literal["task_progress"] = "task_progress"
@@ -269,7 +268,7 @@ class TaskProgressEvent(BaseJobEvent):
     total: int | None = Field(default=None, description="Total item count")
 
 
-class OperationProgressEvent(BaseJobEvent):
+class OperationProgressEvent(BaseJobEvent, frozen=True):
     """Unified operation progress event for downloads and scrapes."""
 
     event: Literal["download_progress", "scrape_progress"] = Field(
@@ -359,7 +358,7 @@ class OperationProgressEvent(BaseJobEvent):
         return self.status == "failed"
 
 
-class APICommandEvent(BaseJobEvent):
+class APICommandEvent(BaseJobEvent, frozen=True):
     """API Explorer command result event."""
 
     event: Literal["api_command_result"] = "api_command_result"
@@ -374,7 +373,7 @@ class APICommandEvent(BaseJobEvent):
     )
 
 
-class TaskStatusEvent(BaseJobEvent):
+class TaskStatusEvent(BaseJobEvent, frozen=True):
     """Task execution status event (started/completed/failed)."""
 
     event: Literal["task_started", "task_completed", "task_failed"] = Field(
@@ -411,7 +410,7 @@ class TaskStatusEvent(BaseJobEvent):
         return self.event == "task_failed"
 
 
-class JobProgressEvent(BaseJobEvent):
+class JobProgressEvent(BaseJobEvent, frozen=True):
     """Job progress event published to TUI.
 
     Handles all job lifecycle events:
@@ -449,7 +448,7 @@ class JobProgressEvent(BaseJobEvent):
     priority: int = Field(default=0, description="Job priority")
 
 
-class WorkerStatusEvent(BaseJobEvent):
+class WorkerStatusEvent(BaseJobEvent, frozen=True):
     """Worker status change event (online/offline)."""
 
     event: Literal["worker_online", "worker_offline"] = Field(
@@ -472,7 +471,7 @@ class WorkerStatusEvent(BaseJobEvent):
         return self.event == "worker_offline"
 
 
-class MediaStatusEvent(BaseJobEvent):
+class MediaStatusEvent(BaseJobEvent, frozen=True):
     """Media file save status event (saved/failed)."""
 
     event: Literal["media_saved", "media_failed"] = Field(
@@ -497,7 +496,7 @@ class MediaStatusEvent(BaseJobEvent):
         return self.event == "media_failed"
 
 
-class SubscriptionSyncCompleteEvent(BaseJobEvent):
+class SubscriptionSyncCompleteEvent(BaseJobEvent, frozen=True):
     """Subscription sync completed."""
 
     event: Literal["subscription_sync_complete"] = "subscription_sync_complete"
@@ -510,7 +509,7 @@ class SubscriptionSyncCompleteEvent(BaseJobEvent):
     task_id: str | None = Field(default=None)
 
 
-class LogMessageEvent(BaseJobEvent):
+class LogMessageEvent(BaseJobEvent, frozen=True):
     """Log message from a worker or other process."""
 
     event: Literal["log_message"] = "log_message"
@@ -530,7 +529,7 @@ class LogMessageEvent(BaseJobEvent):
     task_id: str | None = Field(default=None)
 
 
-class ReloadUserDataEvent(BaseJobEvent):
+class ReloadUserDataEvent(BaseJobEvent, frozen=True):
     """Reload user/subscription data from database."""
 
     event: Literal["reload_user_data"] = "reload_user_data"

@@ -47,9 +47,11 @@ class PostModel(SiteContent):
         result = await self.author.get_requester().json_request(link)
         response: dict[str, Any] = result.get("response") or {}
         authed = self.author.get_authed()
-        accounts = {x["id"]: x for x in response.get("accounts") or []}
+        raw_accounts: list[dict[str, Any]] = response.get("accounts") or []
+        accounts = {x["id"]: x for x in raw_accounts}
         comments: list[CommentModel] = []
-        for reply in response.get("posts") or []:
+        posts: list[dict[str, Any]] = response.get("posts") or []
+        for reply in posts:
             account = accounts.get(reply["accountId"])
             if account:
                 comments.append(CommentModel(reply, authed.resolve_user(account)))

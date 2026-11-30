@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from ultima_scraper_api.helpers.json_values import is_json_object
 from ultima_scraper_api.managers.session_manager import consume_response_json
 
 if TYPE_CHECKING:
@@ -18,7 +19,7 @@ class ErrorDetails:
     @classmethod
     def from_response(cls, response: dict[str, Any]) -> ErrorDetails:
         error = response.get("error")
-        if isinstance(error, dict):
+        if is_json_object(error):
             return cls(int(error.get("code") or 0), str(error.get("message") or ""))
         code = int(response.get("httpCode") or response.get("code") or 401)
         return cls(code, str(response.get("message") or error or "Authentication failed"))
@@ -88,8 +89,9 @@ async def call_api(
         return 0, {"error": {"code": 0, "message": str(exc)}}
     if response is None:
         return 0, {}
+    data: Any
     try:
         data = await consume_response_json(response)
     except Exception:  # noqa: BLE001 - empty or non-JSON body
         data = {}
-    return response.status, data if isinstance(data, dict) else {"value": data}
+    return response.status, data if is_json_object(data) else {"value": data}

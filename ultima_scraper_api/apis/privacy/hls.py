@@ -34,6 +34,7 @@ from ultima_scraper_api.apis.privacy.urls import (
     video_file_id,
     video_request_headers,
 )
+from ultima_scraper_api.helpers.json_values import is_json_object
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -60,8 +61,12 @@ class Key:
 
 @dataclass
 class Playlist:
-    variants: list[tuple[int, str]] = field(default_factory=list)  # (bandwidth, url)
-    segments: list[tuple[str, int, Key | None]] = field(default_factory=list)
+    variants: list[tuple[int, str]] = field(
+        default_factory=list[tuple[int, str]]
+    )  # (bandwidth, url)
+    segments: list[tuple[str, int, Key | None]] = field(
+        default_factory=list[tuple[str, int, Key | None]]
+    )
 
 
 def _attributes(line: str) -> dict[str, str]:
@@ -142,7 +147,7 @@ def _headers(url: str, token: str) -> dict[str, str]:
 
 async def iter_video(
     playlist_url: str, fetch: Fetch, token_source: TokenSource
-) -> AsyncGenerator[bytes, None]:
+) -> AsyncGenerator[bytes]:
     """Yield the decrypted segments of a Privacy video, best quality first chosen.
 
     A 423 (token expired mid-download) gets one fresh token and a retry.
@@ -200,7 +205,7 @@ async def download_video(authed: Any, playlist_url: str, destination: Path) -> P
         if response is None or response.status != 200:
             return None
         body = await response.json()
-        return body.get("content") if isinstance(body, dict) else None
+        return body.get("content") if is_json_object(body) else None
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_name(destination.name + ".part")

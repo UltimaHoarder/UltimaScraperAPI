@@ -15,6 +15,10 @@ class SubscriptionModel(BaseSubscriptionModel):
         self, data: dict[str, Any], user: "user_types", subscriber: "auth_types"
     ) -> None:
         super().__init__(data, user, subscriber)
+        # Set by OnlyFansAuthModel.iter_subscriptions: whether /users/{id}
+        # replaced the list row's profile, and whether that profile is uncached.
+        self.profile_refreshed: bool = False
+        self.transient_profile: bool = False
         self.active = data["subscribedBy"]
         self.subscribed_by_data: dict[str, Any] = data["subscribedByData"]
         self.subscribed_by_expire: bool = data["subscribedByExpire"]

@@ -50,6 +50,7 @@ from ultima_scraper_api.apis.onlyfans.classes.only_drm import (
     FASTEVO_TOKEN_PREFIX,
     OnlyDRM,
 )
+from ultima_scraper_api.helpers.json_values import is_json_object
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.onlyfans.classes.only_drm import DRMMedia
@@ -198,9 +199,9 @@ class FastevoCrypto:
 
     def open(self, data: Any) -> dict[str, Any]:
         """An answer, unwrapped when it is an ``{e, k, i}`` envelope."""
-        if isinstance(data, dict) and all(key in data for key in ("e", "k", "i")):
+        if is_json_object(data) and all(key in data for key in ("e", "k", "i")):
             return self.decrypt(data["e"], data["k"], data["i"])
-        return data if isinstance(data, dict) else {}
+        return data if is_json_object(data) else {}
 
     def sign(self, method: str, url: str, body: str = "") -> str:
         """``x-signature``: RSA-PSS over ``timestamp|METHOD|path?query|body``."""
@@ -443,10 +444,11 @@ def track_kid(head: bytes) -> str | None:
 
 def manifest_link(answer: dict[str, Any]) -> str | None:
     """The manifest a playback answer names, with its access token."""
-    data = answer.get("playbackData") if isinstance(answer.get("playbackData"), dict) else answer
+    playback_data = answer.get("playbackData")
+    data = playback_data if is_json_object(playback_data) else answer
     url = data.get("mediaPlaylistUrl") or data.get("manifestUrl") or data.get("url")
-    details = data.get("mediaPlaylistAccessTokenDetails") or {}
-    params = details.get("queryParams") if isinstance(details, dict) else None
+    details: dict[str, Any] = data.get("mediaPlaylistAccessTokenDetails") or {}
+    params = details.get("queryParams") if is_json_object(details) else None
     if url and params:
         url = f"{url}{'&' if '?' in url else '?'}{urlencode(params)}"
     return url
@@ -606,7 +608,8 @@ class FastevoDRM(OnlyDRM):
             self.client_version = keys.version
             identity = await self._identity(http)
             answer = await self._initiate(http, token, session, identity)
-            playback = answer.get("playbackData") if isinstance(answer.get("playbackData"), dict) else {}
+            playback_data = answer.get("playbackData")
+            playback: dict[str, Any] = playback_data if is_json_object(playback_data) else {}
             session_token = str(
                 playback.get("playbackSessionExchangesToken")
                 or answer.get("playbackSessionExchangesToken")
@@ -618,7 +621,7 @@ class FastevoDRM(OnlyDRM):
                 await self._link(http, "link1", session_token, {"etagIdentityClaim": identity})
                 await self._link(http, "link4", session_token, {"ips": []})
             clear_key = playback.get("clearKeySession")
-            if not isinstance(clear_key, dict):
+            if not is_json_object(clear_key):
                 raise FastevoError("Fastevo offered no ClearKey session")
             if answer.get("currentTimestamp") is not None:
                 session.sync_clock(answer["currentTimestamp"])
@@ -654,20 +657,22 @@ class FastevoDRM(OnlyDRM):
 
     async def _track_kind(self, filepath: Path) -> str | None:
         """"video" or "audio" by the encrypted sample entry (None if clear)."""
-        seen = {"overlap": b"", "kind": None}
+        overlap = b""
+        kind: str | None = None
 
         def consume(chunk: bytes) -> None:
-            if seen["kind"] is None:
-                chunk = seen["overlap"] + chunk
-                seen["kind"] = "video" if b"encv" in chunk else "audio" if b"enca" in chunk else None
-                seen["overlap"] = chunk[-3:]
+            nonlocal overlap, kind
+            if kind is None:
+                chunk = overlap + chunk
+                kind = "video" if b"encv" in chunk else "audio" if b"enca" in chunk else None
+                overlap = chunk[-3:]
 
         result = await self.media_formatter.run_process(
             [str(self.mp4dump_filepath), str(filepath)], stdout_consumer=consume
         )
         if result.returncode:
             raise RuntimeError(f"mp4dump failed: {result.stderr.decode(errors='replace')}")
-        return cast(str | None, seen["kind"])
+        return kind
 
     async def _decodes(self, filepath: Path) -> str | None:
         """None when the start of ``filepath`` decodes cleanly, else why not."""

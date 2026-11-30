@@ -174,9 +174,14 @@ def with_hooks[F: Callable[..., Any]](func: F) -> F:
     # Handle both sync and async functions
     if inspect.iscoroutinefunction(func):
         cached_parameters: tuple[str, ...] | None = None
-        cached_signature_key = None
+        cached_signature_key: tuple[Any, Any | None, Any | None] | None = None
 
-        def metadata(args, kwargs, event_type, **state):
+        def metadata(
+            args: tuple[Any, ...],
+            kwargs: dict[str, Any],
+            event_type: str,
+            **state: Any,
+        ) -> dict[str, Any]:
             nonlocal cached_parameters, cached_signature_key
             # Cache only function shape, never invocation values or results.
             # Resolve wrappers so explicit signature/code replacement keeps

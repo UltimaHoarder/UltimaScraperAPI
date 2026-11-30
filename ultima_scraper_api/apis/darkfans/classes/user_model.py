@@ -13,6 +13,7 @@ from ultima_scraper_api.apis.darkfans.classes import (
 from ultima_scraper_api.apis.darkfans.urls import APIRoutes, Routes
 from ultima_scraper_api.apis.pagination import ScrapeProgress
 from ultima_scraper_api.apis.user_streamliner import StreamlinedUser
+from ultima_scraper_api.helpers.json_values import is_json_object
 from ultima_scraper_api.helpers.site_ids import native_id_to_db_id
 from ultima_scraper_api.managers.scrape_manager import (
     ScrapeManager,
@@ -140,7 +141,7 @@ class UserModel(StreamlinedUser["DarkFansAuthModel", "DarkFansAPI"]):
         label: str = "",
         post_type: str | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[PostModel, None]:
+    ) -> AsyncGenerator[PostModel]:
         """All the creator's posts newest first; ``post_type`` narrows them to
         one profile tab (free, subscribers, ppv, purchased). DarkFans has no
         archived posts, so any ``label`` yields nothing."""
@@ -197,7 +198,7 @@ class UserModel(StreamlinedUser["DarkFansAuthModel", "DarkFansAPI"]):
         *,
         max_items: int | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[MessageModel, None]:
+    ) -> AsyncGenerator[MessageModel]:
         """The chat with this user, newest first (none when there is no chat)."""
         if self.is_authed_user():
             return
@@ -219,7 +220,7 @@ class UserModel(StreamlinedUser["DarkFansAuthModel", "DarkFansAPI"]):
             numbered_pages(page, per_page=MESSAGE_PAGE, max_items=max_items, progress=progress)
         ) as values:
             async for raw in values:
-                if not isinstance(raw, dict) or not raw.get("uuid") or raw["uuid"] in seen:
+                if not is_json_object(raw) or not raw.get("uuid") or raw["uuid"] in seen:
                     continue
                 seen.add(raw["uuid"])
                 yield message_model.MessageModel(raw, self)
@@ -234,7 +235,7 @@ class UserModel(StreamlinedUser["DarkFansAuthModel", "DarkFansAPI"]):
         on_progress: ScrapeProgressCallback | None,
         job_id: str | None,
         max_items: int | None,
-    ) -> AsyncGenerator[StoryModel, None]:
+    ) -> AsyncGenerator[StoryModel]:
         authed = self.get_authed()
 
         async def page(number: int) -> tuple[list[Any], dict[str, Any]]:
@@ -274,7 +275,7 @@ class UserModel(StreamlinedUser["DarkFansAuthModel", "DarkFansAPI"]):
         *,
         max_items: int | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[StoryModel, None]:
+    ) -> AsyncGenerator[StoryModel]:
         """The creator's live (unpinned) stories."""
         async with aclosing(
             self._iter_story_list(
@@ -291,7 +292,7 @@ class UserModel(StreamlinedUser["DarkFansAuthModel", "DarkFansAPI"]):
         *,
         max_items: int | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[StoryModel, None]:
+    ) -> AsyncGenerator[StoryModel]:
         """Stories the creator pinned to the profile (DarkFans' highlights)."""
         async with aclosing(
             self._iter_story_list(

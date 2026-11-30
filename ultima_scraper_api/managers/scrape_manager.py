@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from ultima_scraper_api.apis.api_helper import handle_error_details
 from ultima_scraper_api.helpers.concurrency import map_unordered
+from ultima_scraper_api.helpers.json_values import is_json_array
 from ultima_scraper_api.managers.session_manager import consume_response_json
 
 if TYPE_CHECKING:
@@ -37,7 +38,7 @@ class ScrapeManager[TAPI, TCC]:
         *,
         concurrency: int | None = None,
         total_pages: int | None = None,
-    ) -> AsyncGenerator[Any, None]:
+    ) -> AsyncGenerator[Any]:
         """Stream flattened page results with bounded request admission.
 
         Unset admission concurrency follows the existing session request budget.
@@ -71,7 +72,7 @@ class ScrapeManager[TAPI, TCC]:
         async with aclosing(map_unordered(scrape_page, urls, limit=limit)) as pages:
             async for page in pages:
                 values = (
-                    (page if isinstance(page, list) else [page])
+                    (page if is_json_array(page) else [page])
                     if page and not isinstance(page, BaseException)
                     else []
                 )

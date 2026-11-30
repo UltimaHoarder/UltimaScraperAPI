@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from ultima_scraper_api.apis.privacy import Media, SiteContent, parse_price, parse_time
 from ultima_scraper_api.apis.privacy.urls import APIRoutes
+from ultima_scraper_api.helpers.json_values import json_array
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.privacy.classes.user_model import UserModel
@@ -35,7 +36,7 @@ class PostModel(SiteContent):
                 url=media.get("url") or media.get("mediaUrl"),
                 created_at=self.created_at,
             )
-            for media in option.get("medias") or []
+            for media in json_array(option.get("medias"))
         ]
         self.comments: list[dict[str, Any]] = []
 

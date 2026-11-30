@@ -14,6 +14,7 @@ from ultima_scraper_api.apis.onlyfans.classes.story_model import StoryModel
 from ultima_scraper_api.apis.onlyfans.onlyfans import OnlyFansAPI
 from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
 from ultima_scraper_api.apis.user_streamliner import StreamlinedUser
+from ultima_scraper_api.helpers.json_values import is_json_array, is_json_object
 from ultima_scraper_api.managers.redis import with_hooks
 from ultima_scraper_api.managers.scrape_manager import (
     ScrapeManager,
@@ -47,7 +48,7 @@ async def iter_items(
     before_date: datetime | float | None = None,
     after_date: datetime | float | None = None,
     item_count: int = 0,
-) -> AsyncGenerator[dict[str, Any], None]:
+) -> AsyncGenerator[dict[str, Any]]:
     """Iterate cursor/offset pages without retaining the previous pages."""
     if limit <= 0:
         raise ValueError("Pagination limit must be positive")
@@ -92,9 +93,9 @@ async def iter_items(
                     query=identifier, limit=limit, offset=offset
                 )
         result = await requester.json_request(link)
-        if isinstance(result, dict) and "error" in result:
+        if is_json_object(result) and "error" in result:
             raise RuntimeError(f"{category} page request failed")
-        items = result if isinstance(result, list) else result.get("list", [])
+        items = result if is_json_array(result) else result.get("list", [])
         if not items:
             return
         remaining = None if max_items is None else max_items - item_count
@@ -498,7 +499,7 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", OnlyFansAPI]):
         *,
         max_items: int | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[StoryModel, None]:
+    ) -> AsyncGenerator[StoryModel]:
         """Build stories only as consumed, without retaining profile models."""
         from ultima_scraper_api.managers.redis import publish_custom_event
 
@@ -587,14 +588,14 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", OnlyFansAPI]):
         max_items: int | None = None,
         highlight_id: int | str = "",
         cache: bool = False,
-    ) -> AsyncGenerator[StoryModel, None]:
+    ) -> AsyncGenerator[StoryModel]:
         """Page album IDs and consume each album without a profile-wide list.
 
         ``limit`` bounds the requested album page, while ``max_items`` is the
         total story selection. The upstream response for one album is retained
         only while its stories are being consumed.
         """
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        if isinstance(limit, bool) or limit <= 0:
             raise ValueError("Highlight page size must be a positive integer")
         if max_items is not None and max_items < 0:
             raise ValueError("max_items must be nonnegative or None")
@@ -612,7 +613,7 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", OnlyFansAPI]):
                     self.id, limit=limit, offset=current_offset
                 )
                 result = await self.get_requester().json_request(link)
-                if not isinstance(result, dict) or "error" in result:
+                if not is_json_object(result) or "error" in result:
                     raise RuntimeError("Highlights page request failed")
                 values = result.get("list", [])
                 if not values:
@@ -637,7 +638,7 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", OnlyFansAPI]):
                 result = await self.get_requester().json_request(
                     APIRoutes().highlight(identifier)
                 )
-                if not isinstance(result, dict) or "error" in result:
+                if not is_json_object(result) or "error" in result:
                     raise RuntimeError(f"Highlight {identifier} request failed")
                 stories = result["stories"]
                 selected = len(stories)
@@ -691,7 +692,7 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", OnlyFansAPI]):
         job_id: str | None = None,
         *,
         cache: bool = False,
-    ) -> AsyncGenerator[PostModel, None]:
+    ) -> AsyncGenerator[PostModel]:
         from ultima_scraper_api.managers.redis import publish_custom_event
 
         # Use provided job_id or fall back to "api" for standalone usage
@@ -758,7 +759,7 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", OnlyFansAPI]):
         count = 0
         async with aclosing(source) as values:
             async for value in values:
-                if not isinstance(value, dict) or value.get("responseType") != "post":
+                if not is_json_object(value) or value.get("responseType") != "post":
                     continue
                 yield post_model.PostModel(value, self, cache=cache)
                 count += 1
@@ -816,7 +817,7 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", OnlyFansAPI]):
         *,
         max_items: int | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[message_model.MessageModel, None]:
+    ) -> AsyncGenerator[message_model.MessageModel]:
         """Fetch one message page at a time; limit controls page size only."""
         from ultima_scraper_api.managers.redis import publish_custom_event
 
@@ -894,6 +895,8 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", OnlyFansAPI]):
         limit: int = 10,
         offset: int = 0,
     ):
+        if message_id is None:
+            raise ValueError("get_message_by_id needs a message_id")
         if not user_id:
             user_id = self.id
         link = APIRoutes().message_by_id(user_id, message_id)

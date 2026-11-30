@@ -9,6 +9,12 @@ from ultima_scraper_api.apis.pagination import ScrapeProgress, paginate
 from ultima_scraper_api.apis.privacy.classes import message_model, post_model
 from ultima_scraper_api.apis.privacy.urls import APIRoutes, Routes
 from ultima_scraper_api.apis.user_streamliner import StreamlinedUser
+from ultima_scraper_api.helpers.json_values import (
+    is_json_array,
+    is_json_object,
+    json_array,
+    json_object,
+)
 from ultima_scraper_api.managers.scrape_manager import (
     ScrapeManager,
     ScrapeProgressCallback,
@@ -128,7 +134,7 @@ class UserModel(StreamlinedUser["PrivacyAuthModel", "PrivacyAPI"]):
         *,
         label: str = "",
         cache: bool = False,
-    ) -> AsyncGenerator[PostModel, None]:
+    ) -> AsyncGenerator[PostModel]:
         """The profile timeline page by page, newest first; ``limit`` caps the total.
 
         Privacy has no archived posts, so any ``label`` yields nothing.
@@ -140,7 +146,7 @@ class UserModel(StreamlinedUser["PrivacyAuthModel", "PrivacyAPI"]):
             start = skip or 0
             link = APIRoutes().profile_posts(self.username, skip=start, take=POST_PAGE)
             result = await self.get_requester().json_request(link)
-            items = (result.get("items") or []) if isinstance(result, dict) else []
+            items = json_array(json_object(result).get("items"))
             posts = [post_model.PostModel(item, self) for item in items]
             return posts, (start + len(items) if len(items) == POST_PAGE else None)
 
@@ -154,7 +160,7 @@ class UserModel(StreamlinedUser["PrivacyAuthModel", "PrivacyAPI"]):
     async def get_post(self, identifier: str) -> PostModel | None:
         """One post by its uid (the UUID in its URL)."""
         result = await self.get_requester().json_request(APIRoutes().post(str(identifier)))
-        item = result.get("item") if isinstance(result, dict) else None
+        item = result.get("item") if is_json_object(result) else None
         return post_model.PostModel(item, self) if item else None
 
     # --- messages ----------------------------------------------------------------
@@ -180,7 +186,7 @@ class UserModel(StreamlinedUser["PrivacyAuthModel", "PrivacyAPI"]):
         max_items: int | None = None,
         room_id: str | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[MessageModel, None]:
+    ) -> AsyncGenerator[MessageModel]:
         """The chat with this user page by page, newest first.
 
         Pages go back by the oldest message's ``sentAt``. Unlocked chat images
@@ -199,7 +205,7 @@ class UserModel(StreamlinedUser["PrivacyAuthModel", "PrivacyAPI"]):
         async def fetch(before: str | None) -> tuple[list[MessageModel], str | None]:
             link = APIRoutes().chat_messages(chat_room, participants, before)
             page: Any = await self.get_requester().json_request(link)
-            if not isinstance(page, list) or not page:
+            if not is_json_array(page) or not page:
                 return [], None
             urls = await self._resolve_file_urls(page)
             messages = [message_model.MessageModel(raw, self, urls) for raw in page]
@@ -220,7 +226,8 @@ class UserModel(StreamlinedUser["PrivacyAuthModel", "PrivacyAPI"]):
         """
         urls: dict[str, str] = {}
         for raw in page:
-            for file in raw.get("files") or []:
+            files: list[dict[str, Any]] = raw.get("files") or []
+            for file in files:
                 media_id = file.get("mediaId")
                 if not media_id or file.get("isLocked") or file.get("type") != "image":
                     continue

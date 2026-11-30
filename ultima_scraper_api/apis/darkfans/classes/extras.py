@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from ultima_scraper_api.helpers.json_values import is_json_object
 from ultima_scraper_api.managers.session_manager import consume_response_json
 
 if TYPE_CHECKING:
@@ -19,7 +20,7 @@ class ErrorDetails:
     @classmethod
     def from_response(cls, status: int, response: dict[str, Any]) -> ErrorDetails:
         error = response.get("error")
-        if isinstance(error, dict):
+        if is_json_object(error):
             return cls(int(error.get("code") or status), str(error.get("message") or ""))
         message = response.get("message") or response.get("detail") or response.get("title")
         return cls(int(response.get("code") or response.get("status") or status), str(message or ""))
@@ -85,7 +86,7 @@ class AuthDetails:
     @property
     def cookie(self) -> str:
         """Both cookies as one string, the form the backend stores."""
-        parts = []
+        parts: list[str] = []
         if self.token:
             parts.append(f"BEARER={self.token}")
         if self.refresh_token:
@@ -124,8 +125,9 @@ async def call_api(
     if response is None:
         return 0, {}, {}
     cookies = {name: morsel.value for name, morsel in response.cookies.items()}
+    data: Any
     try:
         data = await consume_response_json(response)
     except Exception:  # noqa: BLE001 - empty or non-JSON body
         data = {}
-    return response.status, data if isinstance(data, dict) else {"value": data}, cookies
+    return response.status, data if is_json_object(data) else {"value": data}, cookies

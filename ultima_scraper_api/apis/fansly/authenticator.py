@@ -14,6 +14,7 @@ from ultima_scraper_api.apis.fansly.classes.user_model import UserModel
 from ultima_scraper_api.apis.fansly.fansly import FanslyAPI
 from ultima_scraper_api.apis.fansly.signing import signed_headers
 from ultima_scraper_api.apis.fansly.urls import STANDARD_API_URL, APIRoutes
+from ultima_scraper_api.helpers.json_values import is_json_object
 from ultima_scraper_api.managers.session_manager import AuthedSession
 
 DEFAULT_USER_AGENT = (
@@ -119,7 +120,7 @@ class FanslyAuthenticator:
         """
         if not self.device_id:
             response = await self.auth_session.json_request(APIRoutes().device_id())
-            device_id = response.get("response") if isinstance(response, dict) else None
+            device_id = response.get("response") if is_json_object(response) else None
             if isinstance(device_id, str):
                 self.device_id = device_id
         return self.device_id

@@ -16,13 +16,13 @@ import os
 import platform
 import re
 import shutil
+from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import urlparse
 
-import ffmpeg  # type: ignore
 import orjson
 import xmltodict
 from aiohttp import ClientConnectionError, ClientPayloadError
@@ -67,7 +67,8 @@ def mp4decrypt_key_arguments(key: str) -> list[str]:
 # If the content is from mass messages, omit the response_type and content_id, the end result will look like "https://onlyfans.com/api2/v2/users/media/{MEDIA_ID}/drm/?type=widevine"
 
 
-def _resource_limit(name: str, value: int | None, fallback: int) -> int:
+def _resource_limit(name: str, value: object, fallback: int) -> int:
+    """Validate a caller- or environment-supplied positive integer."""
     raw = value if value is not None else os.getenv(name)
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return fallback
@@ -82,11 +83,35 @@ def _resource_limit(name: str, value: int | None, fallback: int) -> int:
     return parsed
 
 
+def _xml_elements(value: Any) -> list[dict[str, Any]]:
+    """xmltodict yields a dict for one child element and a list for several."""
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        return [value]
+    return list(value)
+
+
+@dataclass
+class _EncryptionProbe:
+    """Scan mp4dump output for encrypted sample entries (encv/enca)."""
+
+    encrypted: bool = False
+    # Retain only enough overlap to recognize a marker spanning pipe reads.
+    overlap: bytes = b""
+
+    def consume(self, chunk: bytes) -> None:
+        if not self.encrypted:
+            chunk = self.overlap + chunk
+            self.encrypted = b"encv" in chunk or b"enca" in chunk
+            self.overlap = chunk[-3:]
+
+
 @dataclass
 class _MergeRequest:
     output_filepath: Path
     media_paths: list[Path]
-    future: Future[bool] = field(default_factory=Future)
+    future: Future[bool] = field(default_factory=Future[bool])
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     operation: asyncio.Task[bool] | None = None
 
@@ -119,7 +144,12 @@ class MediaFormatter:
         self._closed = False
         self._process_tasks: set[asyncio.Task[ProcessResult]] = set()
 
-    async def run_process(self, args: list[str], *, stdout_consumer=None):
+    async def run_process(
+        self,
+        args: list[str],
+        *,
+        stdout_consumer: Callable[[bytes], None] | None = None,
+    ) -> ProcessResult:
         if self._closed:
             raise RuntimeError("Media formatter is closed")
 
@@ -196,14 +226,19 @@ class MediaFormatter:
                 output_format = self._preferred_format(
                     video, await self.run_process(self._probe_args(video))
                 )
-                command = ffmpeg.output(
-                    ffmpeg.input(video.as_posix()),
-                    ffmpeg.input(audio.as_posix()),
+                # Stream-copy the video and audio inputs into one container.
+                command = [
+                    "ffmpeg",
+                    "-i", video.as_posix(),
+                    "-i", audio.as_posix(),
+                    "-map", "0",
+                    "-map", "1",
+                    "-f", output_format,
+                    "-acodec", "copy",
+                    "-vcodec", "copy",
                     temporary.as_posix(),
-                    vcodec="copy",
-                    acodec="copy",
-                    f=output_format,
-                ).compile(overwrite_output=True)
+                    "-y",
+                ]
                 result = await self.run_process(command)
                 if result.returncode:
                     logger.error(
@@ -238,7 +273,12 @@ class MediaFormatter:
                 loop = asyncio.get_running_loop()
                 operation = request.operation
 
-                def cancel_operation(future, *, operation=operation, loop=loop):
+                def cancel_operation(
+                    future: Future[bool],
+                    *,
+                    operation: asyncio.Task[bool] = operation,
+                    loop: asyncio.AbstractEventLoop = loop,
+                ) -> None:
                     if future.cancelled() and not operation.done():
                         try:
                             loop.call_soon_threadsafe(operation.cancel)
@@ -307,7 +347,7 @@ class MediaFormatter:
     def start_workers(self, n: int = 1) -> None:
         if self._closing:
             raise RuntimeError("Media formatter is shutting down")
-        if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
+        if isinstance(n, bool) or n <= 0:
             raise ValueError("n must be a positive integer")
         self.workers.extend(
             asyncio.create_task(self.ffmpeg_worker(), name="ffmpeg_worker")
@@ -396,92 +436,41 @@ class DRMMedia:
         return cookie_str
 
     async def get_pssh(self, mpd: dict[str, Any]) -> str | None:
-        tracks = mpd["MPD"]["Period"]["AdaptationSet"]
-        if isinstance(tracks, dict):
-            tracks = [tracks]
-        for video_tracks in tracks:
-            mime_type = video_tracks.get("@mimeType", "")
+        for track in _xml_elements(mpd["MPD"]["Period"]["AdaptationSet"]):
+            mime_type: str = track.get("@mimeType", "")
             if mime_type.startswith(("video/", "audio/")):
-                content_protection = video_tracks.get("ContentProtection", [])
-                if isinstance(content_protection, dict):
-                    content_protection = [content_protection]
-                for t in content_protection:
-                    if (
-                        t.get("@schemeIdUri", "").lower()
-                        == "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"
-                    ):
-                        return t.get("cenc:pssh")
+                for protection in _xml_elements(track.get("ContentProtection")):
+                    scheme: str = protection.get("@schemeIdUri", "")
+                    if scheme.lower() == "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed":
+                        return protection.get("cenc:pssh")
         return None
 
-    def get_video_url(self, mpd: dict[str, Any]):
+    def _track_url(self, mpd: dict[str, Any], mime_prefix: str) -> str | None:
+        """The CDN URL of the first adaptation set whose MIME type matches."""
         directory_url = self.extract_directory_from_url(self.manifest_url)
-        adaptation_sets = mpd["MPD"]["Period"]["AdaptationSet"]
-        if isinstance(adaptation_sets, dict):
-            if adaptation_sets.get("@mimeType", "").startswith("video/"):
-                adaptation_set = adaptation_sets
-            else:
-                return None
-        else:
-            adaptation_set = next(
-                (
-                    s
-                    for s in adaptation_sets
-                    if s.get("@mimeType", "").startswith("video/")
-                ),
-                None,
-            )
-
+        adaptation_set = next(
+            (
+                s
+                for s in _xml_elements(mpd["MPD"]["Period"]["AdaptationSet"])
+                if str(s.get("@mimeType", "")).startswith(mime_prefix)
+            ),
+            None,
+        )
         if not adaptation_set:
             return None
-
-        representation: list[dict[str, Any]] | dict[str, Any] = adaptation_set[
-            "Representation"
-        ]
-        if isinstance(representation, list):
-            base_url = representation[0]["BaseURL"]
-        else:
-            base_url = representation["BaseURL"]
-        if isinstance(base_url, dict):
-            base_url = base_url.get("#text", "")
-        media_url = APIRoutes().cdn_resolver(
+        representation = _xml_elements(adaptation_set["Representation"])[0]
+        base_url: str | dict[str, Any] = representation["BaseURL"]
+        if not isinstance(base_url, str):
+            base_url = str(base_url.get("#text", ""))
+        return APIRoutes().cdn_resolver(
             directory_url, base_url, drm=True, manifest_type=self.get_manifest_type()
         )
-        return media_url
 
-    def get_audio_url(self, mpd: dict[str, Any]):
-        directory_url = self.extract_directory_from_url(self.manifest_url)
-        adaptation_sets = mpd["MPD"]["Period"]["AdaptationSet"]
-        if isinstance(adaptation_sets, dict):
-            if adaptation_sets.get("@mimeType", "").startswith("audio/"):
-                adaptation_set = adaptation_sets
-            else:
-                return None
-        else:
-            adaptation_set = next(
-                (
-                    s
-                    for s in adaptation_sets
-                    if s.get("@mimeType", "").startswith("audio/")
-                ),
-                None,
-            )
+    def get_video_url(self, mpd: dict[str, Any]) -> str | None:
+        return self._track_url(mpd, "video/")
 
-        if not adaptation_set:
-            return None
-
-        representation: list[dict[str, Any]] | dict[str, Any] = adaptation_set[
-            "Representation"
-        ]
-        if isinstance(representation, list):
-            base_url: str = representation[0]["BaseURL"]
-        else:
-            base_url: str = representation["BaseURL"]
-        if isinstance(base_url, dict):
-            base_url = base_url.get("#text", "")
-        media_url = APIRoutes().cdn_resolver(
-            directory_url, base_url, drm=True, manifest_type=self.get_manifest_type()
-        )
-        return media_url
+    def get_audio_url(self, mpd: dict[str, Any]) -> str | None:
+        return self._track_url(mpd, "audio/")
 
     @property
     def is_fastevo(self) -> bool:
@@ -806,43 +795,30 @@ class OnlyDRM:
             output = directory / output.name
         return output, output.with_suffix(".part" + output.suffix)
 
-    @staticmethod
-    def _encryption_probe():
-        # Retain only enough overlap to recognize a marker spanning pipe reads.
-        state = {"encrypted": False, "overlap": b""}
-
-        def consume(chunk):
-            if not state["encrypted"]:
-                chunk = state["overlap"] + chunk
-                state["encrypted"] = b"encv" in chunk or b"enca" in chunk
-                state["overlap"] = chunk[-3:]
-
-        return state, consume
-
     def _is_file_encrypted(self, filepath: Path) -> bool:
-        state, consume = self._encryption_probe()
+        probe = _EncryptionProbe()
         result = run_process_sync(
             [str(self.mp4dump_filepath), str(filepath)],
             output_bytes=self.media_formatter.output_bytes,
-            stdout_consumer=consume,
+            stdout_consumer=probe.consume,
         )
         if result.returncode:
             raise RuntimeError(
                 f"mp4dump failed: {result.stderr.decode(errors='replace')}"
             )
-        return state["encrypted"]
+        return probe.encrypted
 
     async def _is_file_encrypted_async(self, filepath: Path) -> bool:
-        state, consume = self._encryption_probe()
+        probe = _EncryptionProbe()
         result = await self.media_formatter.run_process(
             [str(self.mp4dump_filepath), str(filepath)],
-            stdout_consumer=consume,
+            stdout_consumer=probe.consume,
         )
         if result.returncode:
             raise RuntimeError(
                 f"mp4dump failed: {result.stderr.decode(errors='replace')}"
             )
-        return state["encrypted"]
+        return probe.encrypted
 
     @staticmethod
     def _commit_decryption(filepath: Path, temporary: Path, output: Path) -> Path:

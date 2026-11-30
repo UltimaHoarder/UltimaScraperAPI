@@ -13,22 +13,27 @@ from collections.abc import (
 )
 
 
+def _is_positive_int(value: object) -> bool:
+    """True for a positive int; bool and non-int callers are rejected."""
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
 async def map_unordered[T, R](
     function: Callable[[T], Awaitable[R]],
     items: Iterable[T] | AsyncIterable[T],
     *,
     limit: int,
-) -> AsyncGenerator[R, None]:
+) -> AsyncGenerator[R]:
     """Yield completed results with at most ``limit`` admitted operations.
 
     Input retrieval can await independently of running work. Results apply
     backpressure: a slow consumer stops further admission. Callers that may
     stop iteration early should own this iterator with ``contextlib.aclosing``.
     """
-    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+    if not _is_positive_int(limit):
         raise ValueError("limit must be a positive integer")
 
-    async def iterate_sync(values: Iterable[T]) -> AsyncGenerator[T, None]:
+    async def iterate_sync(values: Iterable[T]) -> AsyncGenerator[T]:
         source = iter(values)
         try:
             for value in source:
@@ -45,11 +50,14 @@ async def map_unordered[T, R](
     async def apply(item: T) -> R:
         return await function(item)
 
+    async def next_value() -> T:
+        return await anext(source)
+
     try:
         while pending or not exhausted:
             if next_item is None and not exhausted and len(pending) < limit:
-                next_item = asyncio.create_task(anext(source))
-            waiting: set[asyncio.Task[R] | asyncio.Task[T]] = set(pending)
+                next_item = asyncio.create_task(next_value())
+            waiting: set[asyncio.Task[object]] = set(pending)
             if next_item is not None:
                 waiting.add(next_item)
             done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
@@ -66,7 +74,7 @@ async def map_unordered[T, R](
                     pending.add(asyncio.create_task(apply(item)))
                 next_item = None
     finally:
-        remaining: set[asyncio.Task[R] | asyncio.Task[T]] = set(pending)
+        remaining: set[asyncio.Task[object]] = set(pending)
         if next_item is not None:
             remaining.add(next_item)
         for task in remaining:

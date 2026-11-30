@@ -75,7 +75,7 @@ class OnlyFansAuthenticator:
         self.auth_details = auth_details if auth_details is not None else AuthDetails()
         # The auth model updates auth_details.id from /me (usually 0 for a
         # guest). Preserve the caller's ownership key before that update.
-        self.guest_registration_id = auth_details.id if guest else None
+        self.guest_registration_id = self.auth_details.id if guest else None
         # A pooled visitor is a guest before its bounded client is constructed.
         self.guest = guest if guest_session_key is not None else False
         proxy_info = None
@@ -228,7 +228,7 @@ class OnlyFansAuthenticator:
             self.__raw__ = json_resp
             if not self.errors and json_resp["isAuth"]:
                 self.auth_details.active = True
-                self.auth_details.email = self.__raw__.get("email", "")
+                self.auth_details.email = json_resp.get("email", "")
             else:
                 assert self.auth_details.id
                 url = APIRoutes().users(self.auth_details.id)

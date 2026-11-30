@@ -9,6 +9,7 @@ from ultima_scraper_api.apis.loyalfans import (
     SiteContent,
     parse_time,
 )
+from ultima_scraper_api.helpers.json_values import json_array
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.loyalfans.classes.user_model import UserModel
@@ -53,4 +54,6 @@ class HighlightModel:
         self.uid: str = str(option["uid"])
         self.title: str = option.get("title") or ""
         self.user = user
-        self.stories = [StoryModel(story, user, self) for story in option.get("stories") or []]
+        self.stories = [
+            StoryModel(story, user, self) for story in json_array(option.get("stories"))
+        ]

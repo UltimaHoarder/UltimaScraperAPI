@@ -46,8 +46,10 @@ SOCIAL_PROVIDERS: dict[str, tuple[str, str]] = {
 def _media_url(media: dict[str, Any] | None) -> str | None:
     if not media:
         return None
-    for item in [media, *(media.get("variants") or [])]:
-        for location in item.get("locations") or []:
+    variants: list[dict[str, Any]] = media.get("variants") or []
+    for item in [media, *variants]:
+        locations: list[dict[str, Any]] = item.get("locations") or []
+        for location in locations:
             if location.get("location"):
                 return location["location"]
     return None
@@ -72,7 +74,7 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
         self.flags: int = option.get("flags", 0)
         self.followers_count: int = option.get("followCount", 0)
         self.subscribers_count: int = option.get("subscriberCount", 0)
-        timeline_stats = option.get("timelineStats") or {}
+        timeline_stats: dict[str, Any] = option.get("timelineStats") or {}
         self.photos_count: int = timeline_stats.get("imageCount", 0)
         self.videos_count: int = timeline_stats.get("videoCount", 0)
         self.bundles_count: int = timeline_stats.get("bundleCount", 0)
@@ -88,7 +90,7 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
             option.get("subscriptionTiers") or []
         )
         self.socials: list[dict[str, Any]] = option.get("profileSocials") or []
-        story_state = option.get("mediaStoryState") or {}
+        story_state: dict[str, Any] = option.get("mediaStoryState") or {}
         self.has_stories: bool = bool(story_state.get("hasActiveStories"))
         self.streaming: dict[str, Any] | None = option.get("streaming")
         self.following: bool = bool(option.get("following"))
@@ -98,7 +100,7 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
         self.profile_access: bool = bool(option.get("profileAccess", True))
         # Only on /account/me.
         self.email: str | None = option.get("email")
-        main_wallet = option.get("mainWallet") or {}
+        main_wallet: dict[str, Any] = option.get("mainWallet") or {}
         self.credit_balance: float = (main_wallet.get("balance") or 0) / 1000
         self.is_blocked: bool = False
         self.active = True
@@ -178,14 +180,14 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
         *,
         max_items: int | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[StoryModel, None]:
+    ) -> AsyncGenerator[StoryModel]:
         """Active stories; Fansly returns them in one response."""
 
         async def fetch(_cursor: int | None) -> tuple[list[StoryModel], int | None]:
             result = await self.get_requester().json_request(APIRoutes().stories(self.id))
-            response = result.get("response") or {}
+            response: dict[str, Any] = result.get("response") or {}
             aggregation = response.get("aggregationData") or response
-            stories = response.get("mediaStories") or []
+            stories: list[Any] = response.get("mediaStories") or []
             return [StoryModel(story, self, aggregation) for story in stories], None
 
         progress = ScrapeProgress(self, "Stories", job_id=job_id, on_progress=on_progress)
@@ -225,7 +227,7 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
         *,
         label: str = "",
         cache: bool = False,
-    ) -> AsyncGenerator[PostModel, None]:
+    ) -> AsyncGenerator[PostModel]:
         """The timeline page by page, newest first; ``limit`` caps the total.
 
         Fansly has no archived posts, so any ``label`` yields nothing.
@@ -237,8 +239,8 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
             while True:
                 link = APIRoutes().timeline(self.id, before=cursor or 0, wall_id=wall_id)
                 result = await self.get_requester().json_request(link)
-                response = result.get("response") or {}
-                page = response.get("posts") or []
+                response: dict[str, Any] = result.get("response") or {}
+                page: list[Any] = response.get("posts") or []
                 if not page:
                     return [], None
                 posts = [
@@ -267,8 +269,9 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
         result = await self.get_requester().json_request(link)
         if "error" in result:
             return ErrorDetails(result)
-        response = result.get("response") or {}
-        for raw in response.get("posts") or []:
+        response: dict[str, Any] = result.get("response") or {}
+        posts_list: list[dict[str, Any]] = response.get("posts") or []
+        for raw in posts_list:
             if int(raw["id"]) == int(identifier):
                 return post_model.PostModel(raw, self, response)
         return None
@@ -308,7 +311,7 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
         max_items: int | None = None,
         group_id: int | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[MessageModel, None]:
+    ) -> AsyncGenerator[MessageModel]:
         """This user's DM history page by page, newest first.
 
         ``limit`` is the page size and ``max_items`` the total, as on OnlyFans.
@@ -328,8 +331,8 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
         async def fetch(cursor: int | None) -> tuple[list[MessageModel], int | None]:
             link = APIRoutes().list_messages(chat_id, before=cursor or 0, limit=limit)
             result = await self.get_requester().json_request(link)
-            response = result.get("response") or {}
-            page = response.get("messages") or []
+            response: dict[str, Any] = result.get("response") or {}
+            page: list[Any] = response.get("messages") or []
             kept = page
             if cutoff_id is not None:
                 kept = [raw for raw in page if int(raw["id"]) > cutoff_id]
@@ -360,8 +363,9 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
             return None
         link = APIRoutes().list_messages(group_id, before=int(message_id) + 1, limit=1)
         result = await self.get_requester().json_request(link)
-        response = result.get("response") or {}
-        for raw in response.get("messages") or []:
+        response: dict[str, Any] = result.get("response") or {}
+        messages_list: list[dict[str, Any]] = response.get("messages") or []
+        for raw in messages_list:
             if int(raw["id"]) == int(message_id):
                 return message_model.MessageModel(raw, self, response)
         return None
@@ -370,7 +374,7 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
         """Vault albums the account shares (GET /uservault/albumsnew)."""
         link = APIRoutes().vault_albums(self.id)
         result = await self.get_requester().json_request(link)
-        response = result.get("response") or {}
+        response: dict[str, Any] = result.get("response") or {}
         return response.get("albums") or []
 
     async def get_collection_content(self, collection: dict[str, Any]):
@@ -381,8 +385,8 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
                 collection["id"], before=cursor, limit=ALBUM_PAGE
             )
             result = await self.get_requester().json_request(link)
-            response = result.get("response") or {}
-            album_content = response.get("albumContent") or []
+            response: dict[str, Any] = result.get("response") or {}
+            album_content: list[Any] = response.get("albumContent") or []
             if not album_content:
                 break
             pages.append(response)
@@ -392,7 +396,8 @@ class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
         merged: dict[str, Any] = {"albumContent": [], "aggregationData": {}}
         for page in pages:
             merged["albumContent"].extend(page.get("albumContent") or [])
-            for key, value in (page.get("aggregationData") or {}).items():
+            aggregation_data: dict[str, Any] = page.get("aggregationData") or {}
+            for key, value in aggregation_data.items():
                 if isinstance(value, list):
                     merged["aggregationData"].setdefault(key, []).extend(value)
         return collection_model.CollectionModel(collection, self, merged)

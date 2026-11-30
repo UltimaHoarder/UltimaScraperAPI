@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from ultima_scraper_api.apis.loyalfans import SiteContent, parse_time, post_media
 from ultima_scraper_api.apis.loyalfans.urls import APIRoutes, Routes
 from ultima_scraper_api.apis.pagination import paginate
+from ultima_scraper_api.helpers.json_values import is_json_object
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.loyalfans.classes.user_model import UserModel
@@ -33,7 +34,7 @@ class PostModel(SiteContent):
         self.labels: list[Any] = option.get("labels") or []
         self.privacy: dict[str, Any] = option.get("privacy") or {}
         comments = option.get("comments")
-        comments = comments if isinstance(comments, dict) else {}
+        comments = comments if is_json_object(comments) else {}
         self.comments_count: int = int(comments.get("total") or 0)
         self.comments_disabled: bool = bool(comments.get("disabled"))
         self.media = post_media(option, self.created_at)
@@ -56,7 +57,7 @@ class PostModel(SiteContent):
             if token:
                 body["page_token"] = token
             result = await authed.call(APIRoutes().comments(), body)
-            comments = result.get("comments") or []
+            comments: list[Any] = result.get("comments") or []
             return comments, (result.get("page_token") or None) if comments else None
 
         async with aclosing(paginate(fetch)) as values:

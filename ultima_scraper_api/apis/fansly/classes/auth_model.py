@@ -15,6 +15,7 @@ from ultima_scraper_api.apis.fansly.classes.user_model import UserModel
 from ultima_scraper_api.apis.fansly.fansly import FanslyAPI
 from ultima_scraper_api.apis.fansly.urls import APIRoutes
 from ultima_scraper_api.apis.pagination import paginate
+from ultima_scraper_api.helpers.json_values import is_json_array, is_json_object
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.fansly.authenticator import FanslyAuthenticator
@@ -27,8 +28,20 @@ CHAT_PAGE = 25
 ORDER_PAGE = 100
 
 
-def _response(result: dict[str, Any]) -> Any:
-    return result.get("response") if isinstance(result, dict) else None
+def _response(result: Any) -> Any:
+    return result.get("response") if is_json_object(result) else None
+
+
+def _response_object(result: Any) -> dict[str, Any]:
+    """The envelope's ``response`` when it is an object, else ``{}``."""
+    value = _response(result)
+    return value if is_json_object(value) else {}
+
+
+def _response_array(result: Any) -> list[Any]:
+    """The envelope's ``response`` when it is an array, else ``[]``."""
+    value = _response(result)
+    return value if is_json_array(value) else []
 
 
 class FanslyAuthModel(
@@ -93,7 +106,7 @@ class FanslyAuthModel(
     async def get_me(self):
         """Fetch the account's own profile again (GET /account/me)."""
         result = await self.auth_session.json_request(APIRoutes().me())
-        account = (_response(result) or {}).get("account")
+        account = _response_object(result).get("account")
         if not account:
             return None
         self.users.pop(self.user.id, None)
@@ -121,7 +134,8 @@ class FanslyAuthModel(
             for start in range(0, len(group), USER_BATCH):
                 link = APIRoutes().users(group[start : start + USER_BATCH])
                 result = await self.get_requester().json_request(link)
-                for raw in _response(result) or []:
+                items: list[Any] = _response_array(result)
+                for raw in items:
                     user = UserModel(raw, self)
                     self.users[user.id] = user
                     users.append(user)
@@ -143,7 +157,7 @@ class FanslyAuthModel(
         offset = 0
         while True:
             link = APIRoutes().following(self.id, FOLLOWING_PAGE, offset)
-            page = _response(await self.get_requester().json_request(link)) or []
+            page: list[Any] = _response_array(await self.get_requester().json_request(link))
             account_ids.extend(x["accountId"] for x in page)
             if len(page) < FOLLOWING_PAGE:
                 break
@@ -171,9 +185,9 @@ class FanslyAuthModel(
         """Subscriptions from GET /subscriptions, one per subscribed account."""
         if not refresh and self.subscriptions:
             return self.subscriptions
-        response = _response(
+        response = _response_object(
             await self.get_requester().json_request(APIRoutes().subscriptions())
-        ) or {}
+        )
         raw_subscriptions: list[dict[str, Any]] = response.get("subscriptions") or []
         # Keep the latest-ending subscription per account (renewals add entries).
         latest: dict[str, dict[str, Any]] = {}
@@ -234,17 +248,19 @@ class FanslyAuthModel(
         *,
         query: str | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[ChatModel, None]:
+    ) -> AsyncGenerator[ChatModel]:
         """Conversations page by page; ``query`` searches them, ``limit`` caps the total."""
 
         async def fetch(cursor: int | None) -> tuple[list[ChatModel], int | None]:
             page_offset = offset if cursor is None else cursor
             link = APIRoutes().list_chats(CHAT_PAGE, page_offset, query or "")
-            response = _response(await self.get_requester().json_request(link)) or {}
+            response: dict[str, Any] = _response_object(await self.get_requester().json_request(link))
             page: list[dict[str, Any]] = response.get("data") or []
-            aggregation = response.get("aggregationData") or {}
-            accounts = {a["id"]: a for a in aggregation.get("accounts") or []}
-            groups = {g["id"]: g for g in aggregation.get("groups") or []}
+            aggregation: dict[str, Any] = response.get("aggregationData") or {}
+            raw_accounts: list[dict[str, Any]] = aggregation.get("accounts") or []
+            raw_groups: list[dict[str, Any]] = aggregation.get("groups") or []
+            accounts = {a["id"]: a for a in raw_accounts}
+            groups = {g["id"]: g for g in raw_groups}
             chats: list[ChatModel] = []
             for raw in page:
                 account = accounts.get(raw["partnerAccountId"])
@@ -281,7 +297,7 @@ class FanslyAuthModel(
         orders: list[dict[str, Any]] = []
         while limit is None or len(orders) < limit:
             link = APIRoutes().media_orders(ORDER_PAGE, offset)
-            response = _response(await self.get_requester().json_request(link)) or {}
+            response: dict[str, Any] = _response_object(await self.get_requester().json_request(link))
             page: list[dict[str, Any]] = response.get("accountMediaOrders") or []
             orders.extend(page)
             if len(page) < ORDER_PAGE:
@@ -297,7 +313,7 @@ class FanslyAuthModel(
         """The authed user's account lists (GET /lists/account, one response)."""
         if refresh or not self.lists:
             result = await self.get_requester().json_request(APIRoutes().lists())
-            self.lists = _response(result) or []
+            self.lists = _response_array(result)
         lists = self.lists[offset:]
         return lists[:limit] if limit is not None else lists
 
@@ -309,7 +325,7 @@ class FanslyAuthModel(
         before: int | str = 0
         while True:
             link = APIRoutes().list_items(identifier, limit, before)
-            page = _response(await self.get_requester().json_request(link)) or []
+            page: list[Any] = _response_array(await self.get_requester().json_request(link))
             items.extend(page)
             if len(page) < limit:
                 break
@@ -331,11 +347,11 @@ class FanslyAuthModel(
 
     async def get_transactions(self, limit: int = 100, offset: int = 0):
         link = APIRoutes().transactions(limit, offset)
-        return _response(await self.get_requester().json_request(link)) or {}
+        return _response_object(await self.get_requester().json_request(link))
 
     async def get_settings(self):
         result = await self.get_requester().json_request(APIRoutes().settings())
-        return _response(result) or {}
+        return _response_object(result)
 
     async def get_scrapable_users(self):
         subscription_users = [x.user for x in self.subscriptions]

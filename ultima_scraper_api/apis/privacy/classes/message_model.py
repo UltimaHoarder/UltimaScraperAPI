@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from ultima_scraper_api.apis.privacy import Media, SiteContent, parse_price, parse_time
+from ultima_scraper_api.helpers.json_values import json_array
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.privacy.classes.user_model import UserModel
@@ -40,7 +41,7 @@ class MessageModel(SiteContent):
         urls = file_urls or {}
         self.media = [
             Media(file, url=urls.get(file.get("mediaId") or ""), created_at=self.created_at)
-            for file in option.get("files") or []
+            for file in json_array(option.get("files"))
             # Locked files arrive without an id; nothing identifies them yet.
             if file.get("mediaId")
         ]

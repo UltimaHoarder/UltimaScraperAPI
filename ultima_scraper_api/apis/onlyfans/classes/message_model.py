@@ -56,7 +56,7 @@ class MessageModel(SiteContent):
         self.mass_message: MassMessageModel | None = None
         if self.is_mass_message():
             self.mass_message = MassMessageModel(option, self.author, cache=cache)
-            self.mass_message._source_message = self
+            self.mass_message.source_message = self
 
     def get_author(self):
         return self.author

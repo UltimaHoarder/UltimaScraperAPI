@@ -140,11 +140,13 @@ async def send_webhook(
                     embed = Embed()
                     embed.title = f"Downloaded: {subscription.username}"
                     embed.add_field("username", subscription.username)
-                    embed.add_field("post_count", str(subscription.user.posts_count))
+                    # Not every site's user model has a post count.
+                    post_count = getattr(subscription.user, "posts_count", 0)
+                    embed.add_field("post_count", str(post_count))
                     embed.add_field("link", subscription.user.get_link())
-                    embed.image.url = (
-                        subscription.user.avatar if subscription.user.avatar else ""
-                    )
+                    # Fansly gives the avatar as a media object, not a URL.
+                    avatar = subscription.user.avatar
+                    embed.image.url = avatar if isinstance(avatar, str) else ""
                     message.embeds.append(embed)
                     message = orjson.loads(
                         json.dumps(message, default=lambda o: o.__dict__)

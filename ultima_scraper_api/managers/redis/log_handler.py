@@ -15,17 +15,18 @@ from typing import Any
 from ultima_scraper_api.managers.redis.connection import RedisManager, get_redis
 
 
-def _positive_budget(name: str, value: int | None, default: int | None) -> int | None:
+def _positive_budget(name: str, value: object, default: int | None) -> int | None:
+    """Validate a caller- or environment-supplied positive integer budget."""
     raw = value if value is not None else os.getenv(name)
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return default
-    if isinstance(raw, bool):
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
         raise TypeError(f"{name} must be a positive integer")
     try:
         parsed = int(raw)
-    except (TypeError, ValueError) as exc:
+    except ValueError as exc:
         raise ValueError(f"{name} must be a positive integer") from exc
-    if parsed <= 0 or (not isinstance(raw, (int, str))):
+    if parsed <= 0:
         raise ValueError(f"{name} must be a positive integer")
     return parsed
 

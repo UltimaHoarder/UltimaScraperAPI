@@ -7,7 +7,7 @@ import os
 import ssl
 import time
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
@@ -199,34 +199,34 @@ class _RouteRateLimiter:
             self.tokens -= 1.0
 
 
-_GUEST_ROUTE_RATE: float | None = None
+_guest_route_rate: float | None = None
 # Optional cross-process cap on concurrent guest requests per proxy: called with
 # the session's proxy URL, it returns an async context manager held around each
 # send. Workers install a Redis-backed one so every worker can use every proxy
 # while a proxy's max_connections stays a total across all of them.
-_GUEST_ROUTE_PERMITS: Callable[[str], AbstractAsyncContextManager[Any]] | None = None
+_guest_route_permits: Callable[[str], AbstractAsyncContextManager[Any]] | None = None
 
 
 # Optional cross-process pacing: called with the route key and this process's
 # current fraction of its rate (after 429 cuts), it waits for the request's slot
 # in a budget every worker shares, or returns False to pace locally instead.
-_GUEST_ROUTE_RATE_POOL: Callable[[str, float], Awaitable[bool]] | None = None
+_guest_route_rate_pool: Callable[[str, float], Awaitable[bool]] | None = None
 
 
 def configure_guest_route_rate_pool(
     provider: Callable[[str, float], Awaitable[bool]] | None,
 ) -> None:
     """Install (or clear, with None) the shared per-route request budget."""
-    global _GUEST_ROUTE_RATE_POOL
-    _GUEST_ROUTE_RATE_POOL = provider
+    global _guest_route_rate_pool
+    _guest_route_rate_pool = provider
 
 
 def configure_guest_route_permits(
     provider: Callable[[str], AbstractAsyncContextManager[Any]] | None,
 ) -> None:
     """Install (or clear, with None) the per-proxy guest connection permits."""
-    global _GUEST_ROUTE_PERMITS
-    _GUEST_ROUTE_PERMITS = provider
+    global _guest_route_permits
+    _guest_route_permits = provider
 # Limiters own an asyncio.Lock, which binds to one event loop. Keep a set per
 # loop so a second loop in the same process gets its own instead of failing.
 _ROUTE_LIMITERS: weakref.WeakKeyDictionary[
@@ -243,7 +243,7 @@ _HELD_PERMIT: ContextVar[str | None] = ContextVar("held_guest_route_permit", def
 
 def _permit_proxy_url(session: Any) -> str:
     """The proxy whose shared connection budget a guest session's sends use."""
-    if _GUEST_ROUTE_PERMITS is None or not getattr(session.auth, "guest", False):
+    if _guest_route_permits is None or not getattr(session.auth, "guest", False):
         return ""
     proxy_url = getattr(getattr(session.auth, "auth_details", None), "proxy_url", None)
     return str(proxy_url).strip() if proxy_url else ""
@@ -251,8 +251,8 @@ def _permit_proxy_url(session: Any) -> str:
 
 def configure_guest_route_rate(rate_per_second: float | None) -> None:
     """Set this process's guest request rate per route; None or <= 0 disables."""
-    global _GUEST_ROUTE_RATE
-    _GUEST_ROUTE_RATE = rate_per_second if rate_per_second and rate_per_second > 0 else None
+    global _guest_route_rate
+    _guest_route_rate = rate_per_second if rate_per_second and rate_per_second > 0 else None
     _ROUTE_LIMITERS.clear()
 
 
@@ -485,34 +485,36 @@ class AuthedSession:
 
     def _route_limiter(self) -> _RouteRateLimiter | None:
         """This route's limiter in this event loop (guest sessions only)."""
-        if _GUEST_ROUTE_RATE is None or not getattr(self.auth, "guest", False):
+        if _guest_route_rate is None or not getattr(self.auth, "guest", False):
             return None
         key = self.get_route_key()
         limiters = _ROUTE_LIMITERS.setdefault(asyncio.get_running_loop(), {})
         limiter = limiters.get(key)
         if limiter is None:
-            limiter = limiters[key] = _RouteRateLimiter(_GUEST_ROUTE_RATE)
+            limiter = limiters[key] = _RouteRateLimiter(_guest_route_rate)
         return limiter
 
     def _route_permit(self) -> AbstractAsyncContextManager[Any]:
         """This proxy's connection permit for one guest send, if configured."""
+        permits = _guest_route_permits
         proxy_url = _permit_proxy_url(self)
-        if not proxy_url or _HELD_PERMIT.get() == proxy_url:
+        if permits is None or not proxy_url or _HELD_PERMIT.get() == proxy_url:
             return nullcontext()
-        return _GUEST_ROUTE_PERMITS(proxy_url)
+        return permits(proxy_url)
 
     @asynccontextmanager
-    async def hold_route_permit(self) -> AsyncIterator[None]:
+    async def hold_route_permit(self) -> AsyncGenerator[None]:
         """Hold this proxy's connection permit for the guest sends made inside.
 
         A lookup whose timeout should measure the provider, not the wait for a
         free connection of our own budget, takes the permit before its timeout.
         """
+        permits = _guest_route_permits
         proxy_url = _permit_proxy_url(self)
-        if not proxy_url or _HELD_PERMIT.get() == proxy_url:
+        if permits is None or not proxy_url or _HELD_PERMIT.get() == proxy_url:
             yield
             return
-        async with _GUEST_ROUTE_PERMITS(proxy_url):
+        async with permits(proxy_url):
             token = _HELD_PERMIT.set(proxy_url)
             try:
                 yield
@@ -524,7 +526,7 @@ class AuthedSession:
         limiter = self._route_limiter()
         if limiter is None:
             return
-        pool = _GUEST_ROUTE_RATE_POOL
+        pool = _guest_route_rate_pool
         if pool is not None and await pool(
             self.get_route_key(), limiter.rate / limiter.max_rate
         ):
@@ -645,7 +647,7 @@ class AuthedSession:
                         request_info=RequestInfo(
                             url=URL(url),
                             method=method,
-                            headers=CIMultiDictProxy(CIMultiDict()),
+                            headers=CIMultiDictProxy(CIMultiDict[str]()),
                             real_url=URL(url),
                         ),
                         history=(),
@@ -787,7 +789,7 @@ class AuthedSession:
                     backoff_seconds = min(backoff_seconds * 2, max_backoff_seconds)
                     continue
                 returning_response = False
-                if is_guest and result is not None and result.status != 429:
+                if is_guest and result.status != 429:
                     self._note_guest_route_outcome(rate_limited=False)
                 try:
                     assert result
@@ -927,7 +929,7 @@ class AuthedSession:
                     continue
 
                 finally:
-                    if not returning_response and result is not None:
+                    if not returning_response:
                         # Failed/retried requests must release their connection even
                         # when validation, a timeout or cancellation interrupts them.
                         vars(result).pop("_ultima_validated_json", None)
@@ -938,7 +940,9 @@ class AuthedSession:
         # admitted requests, not the required result list, can be bounded.
         results: list[ClientResponse | None] = [None] * len(urls)
 
-        async def request_indexed(item):
+        async def request_indexed(
+            item: tuple[int, str],
+        ) -> tuple[int, ClientResponse | None]:
             index, url = item
             return index, await self.request(url)
 
@@ -956,21 +960,23 @@ class AuthedSession:
         url: str,
         method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET",
         payload: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> Any:
+        """Decoded JSON (an object or an array), or ``{"error": {...}}``."""
         if payload is None:
             payload = {}
         try:
             response = await self.request(url, method, data=payload)
         except Exception as exc:
             logger.debug("%s %s failed", method, url, exc_info=True)
-            error = {
+            error: dict[str, Any] = {
                 "code": exc.status if isinstance(exc, ClientResponseError) else 0,
                 "message": _format_exception_message(exc),
             }
-            if isinstance(exc, (python_socks.ProxyError, SocksProxyError)) and isinstance(
-                exc.error_code, int
-            ):
-                error["proxy_code"] = exc.error_code
+            if isinstance(exc, (python_socks.ProxyError, SocksProxyError)):
+                # python_socks leaves error_code unannotated (an int or None).
+                proxy_code: object = getattr(exc, "error_code", None)
+                if isinstance(proxy_code, int):
+                    error["proxy_code"] = proxy_code
             return {"error": error}
         if not response:
             return {}
@@ -998,7 +1004,9 @@ class AuthedSession:
         count = min(len(urls), len(payloads)) if payloads else len(urls)
         results: list[Any] = [None] * count
 
-        async def request_indexed(item):
+        async def request_indexed(
+            item: tuple[int, tuple[str, dict[str, Any]]],
+        ) -> tuple[int, Any]:
             index, (url, payload) = item
             return index, await self.json_request(url, payload=payload, method=method)
 
@@ -1159,7 +1167,7 @@ class SessionManager:
         route_tasks = [
             t
             for t in self._route_rate_limit_tasks.values()
-            if t is not None and not t.done() and t is not asyncio.current_task()
+            if not t.done() and t is not asyncio.current_task()
         ]
         for t in route_tasks:
             t.cancel()

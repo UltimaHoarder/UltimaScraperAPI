@@ -6,6 +6,7 @@ from ultima_scraper_api.apis.onlyfans.classes.media_model import MediaModel
 from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
 
 if TYPE_CHECKING:
+    from ultima_scraper_api.apis.onlyfans.classes.message_model import MessageModel
     from ultima_scraper_api.apis.onlyfans.classes.user_model import UserModel
 
 
@@ -68,15 +69,16 @@ class MassMessageModel(SiteContent):
             if self.mass_message_stat
             else self.created_at + timedelta(0, self.unsend_seconds)
         )
-        self._source_message = None
+        # The direct message this mass message was read from, if any.
+        self.source_message: MessageModel | None = None
         if cache:
             self.get_author().scrape_manager.scraped.MassMessages[self.id] = self
 
     def is_bought(self) -> bool:
         if self.mass_message_stat:
             return self.mass_message_stat.price > 1
-        elif self._source_message is not None:
-            return all(media.canView for media in self._source_message.media)
+        elif self.source_message is not None:
+            return all(media.canView for media in self.source_message.media)
         else:
             message = [
                 x

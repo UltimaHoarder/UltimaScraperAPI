@@ -17,7 +17,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, TypeIs
 from urllib.parse import ParseResult
 
 # Capability -> the methods the backend tries, preferred first.
@@ -102,28 +102,39 @@ def signature_problems(target: object) -> list[str]:
     return problems
 
 
+def _is_mapping(value: object) -> TypeIs[Mapping[str, Any]]:
+    """Content models are read like JSON: string keys, arbitrary values."""
+    return isinstance(value, Mapping)
+
+
+def _is_sequence(value: object) -> TypeIs[Sequence[Any]]:
+    return isinstance(value, Sequence)
+
+
 def _read_field(value: object, *names: str) -> Any:
     # Same lookup order as the backend's write_executor._read_field.
-    if isinstance(value, Mapping):
+    if _is_mapping(value):
+        mapping = value
         for name in names:
-            if value.get(name) is not None:
-                return value[name]
+            if mapping.get(name) is not None:
+                return mapping[name]
         return None
     for name in names:
         candidate = getattr(value, name, None)
         if candidate is not None:
             return candidate
     raw = getattr(value, "__raw__", None)
-    if isinstance(raw, Mapping):
+    if _is_mapping(raw):
+        raw_mapping = raw
         for name in names:
-            if raw.get(name) is not None:
-                return raw[name]
+            if raw_mapping.get(name) is not None:
+                return raw_mapping[name]
     return None
 
 
 def _media_list(item: object) -> list[Any]:
     media = _read_field(item, "media")
-    if isinstance(media, (str, bytes)) or not isinstance(media, Sequence):
+    if isinstance(media, (str, bytes)) or not _is_sequence(media):
         return []
     return list(media)
 

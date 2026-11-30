@@ -68,7 +68,7 @@ async def paginate[C: Hashable, T](
     first_cursor: C | None = None,
     max_items: int | None = None,
     progress: ScrapeProgress | None = None,
-) -> AsyncGenerator[T, None]:
+) -> AsyncGenerator[T]:
     """Yield items page by page, holding only the current page.
 
     Callers that stop early must close the generator (``contextlib.aclosing``).

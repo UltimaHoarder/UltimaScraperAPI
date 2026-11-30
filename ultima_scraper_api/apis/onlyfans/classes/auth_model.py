@@ -35,6 +35,7 @@ from ultima_scraper_api.apis.onlyfans.classes.user_model import (
 from ultima_scraper_api.apis.onlyfans.classes.vault import VaultListModel
 from ultima_scraper_api.apis.onlyfans.onlyfans import OnlyFansAPI
 from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
+from ultima_scraper_api.helpers.json_values import is_json_array, is_json_object
 from ultima_scraper_api.managers.redis import with_hooks
 from ultima_scraper_api.managers.session_manager import consume_response_json
 
@@ -54,11 +55,11 @@ class UserLookupError(RuntimeError):
 
 
 def _validate_user_lookup(response: Any, identifier: int | str) -> None:
-    if not isinstance(response, dict):
+    if not is_json_object(response):
         raise UserLookupError()
     if "error" in response:
         error = response["error"]
-        if not isinstance(error, dict):
+        if not is_json_object(error):
             raise UserLookupError()
         code = error.get("code")
         if code == 404 or (code == 0 and error.get("message") == "User not found"):
@@ -309,7 +310,7 @@ class OnlyFansAuthModel(
         """
         assert self.user
         response = await self.auth_session.json_request(APIRoutes().me())
-        if not isinstance(response, dict) or "error" in response:
+        if not is_json_object(response) or "error" in response:
             return None
         self.user.update_from_dict(response)
         return self.user
@@ -534,9 +535,7 @@ class OnlyFansAuthModel(
         from ultima_scraper_api.helpers.concurrency import map_unordered
         from ultima_scraper_api.managers.redis import get_redis
 
-        if limit is not None and (
-            isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
-        ):
+        if limit is not None and (isinstance(limit, bool) or limit < 0):
             raise ValueError("Subscription limit must be nonnegative or None")
         if limit == 0:
             return
@@ -547,11 +546,7 @@ class OnlyFansAuthModel(
                 if raw_concurrency is not None and raw_concurrency.strip()
                 else self.auth_session.get_session_manager().max_threads
             )
-        if (
-            isinstance(concurrency, bool)
-            or not isinstance(concurrency, int)
-            or concurrency <= 0
-        ):
+        if isinstance(concurrency, bool) or concurrency <= 0:
             raise ValueError(
                 "Subscription hydration concurrency must be a positive integer"
             )
@@ -569,7 +564,7 @@ class OnlyFansAuthModel(
         redis = get_redis()
         processed = 0
 
-        async def progress(event_type, *, username=None):
+        async def progress(event_type: str, *, username: str | None = None) -> None:
             if redis and redis.is_connected:
                 await redis.publish_hook(
                     {
@@ -585,7 +580,9 @@ class OnlyFansAuthModel(
                     }
                 )
 
-        async def hydrate(indexed):
+        async def hydrate(
+            indexed: tuple[int, dict[str, Any]],
+        ) -> tuple[int, SubscriptionModel]:
             index, raw = indexed
             user = self.resolve_user(raw) if cache else UserModel(raw, self, cache=False)
             subscription = SubscriptionModel(raw, user, self)
@@ -612,9 +609,9 @@ class OnlyFansAuthModel(
                     filter=filter_by,
                 )
             )
-            if isinstance(response, dict) and "error" in response:
+            if is_json_object(response) and "error" in response:
                 raise RuntimeError("Subscription page request failed")
-            page = response if isinstance(response, list) else response.get("list", [])
+            page = response if is_json_array(response) else response.get("list", [])
             if not page:
                 break
             page = page[:request_limit]
@@ -625,7 +622,7 @@ class OnlyFansAuthModel(
                 or raw.get("id") in identifiers_set
                 or raw.get("username") in identifiers_set
             ]
-            ordered = [None] * len(selected)
+            ordered: list[SubscriptionModel | None] = [None] * len(selected)
             async with aclosing(
                 map_unordered(hydrate, enumerate(selected), limit=concurrency)
             ) as hydrated:
@@ -638,7 +635,7 @@ class OnlyFansAuthModel(
                     await progress("progress", username=subscription.user.username)
                 yield subscription
             offset += request_limit
-            if isinstance(response, list) or not response.get("hasMore"):
+            if is_json_array(response) or not response.get("hasMore"):
                 break
         await progress("finished")
 
@@ -671,7 +668,7 @@ class OnlyFansAuthModel(
             subscriptions = [subscription async for subscription in stream]
         if identifiers:
             # Preserve requested identifier order and first-match semantics.
-            matches = {}
+            matches: dict[int | str, SubscriptionModel] = {}
             for subscription in subscriptions:
                 matches.setdefault(subscription.id, subscription)
                 matches.setdefault(subscription.username, subscription)
@@ -692,7 +689,7 @@ class OnlyFansAuthModel(
         *,
         query: str | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[ChatModel, None]:
+    ) -> AsyncGenerator[ChatModel]:
         """Yield chats page by page without retaining users or last messages."""
         async with aclosing(
             iter_items(
@@ -819,14 +816,12 @@ class OnlyFansAuthModel(
 
         from ultima_scraper_api.apis.onlyfans.classes.user_model import iter_items
 
-        if limit is not None and (
-            isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
-        ):
+        if limit is not None and (isinstance(limit, bool) or limit < 0):
             raise ValueError("Paid content limit must be nonnegative or None")
         # The existing upstream request size; this is not a deployment budget.
         page_size = 50
-        authors = {}
-        hydrated_authors = set()
+        authors: dict[int, UserModel] = {}
+        hydrated_authors: set[int] = set()
         seen = 0
         async with aclosing(
             iter_items(

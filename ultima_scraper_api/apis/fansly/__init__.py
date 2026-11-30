@@ -5,6 +5,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 from urllib.parse import urlparse
 
+from ultima_scraper_api.helpers.json_values import is_json_object
+
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.fansly.classes.user_model import UserModel
 
@@ -36,7 +38,8 @@ def _pick_media_url(media: dict[Any, Any], target_quality: str) -> str | None:
     for height, url in sorted(qualities, reverse=True):
         if target_quality == "source" or height <= int(target_quality):
             return url
-    return url
+    # Nothing at or below the target: fall back to the lowest quality.
+    return min(qualities)[1]
 
 
 def _has_location(media: dict[str, Any] | None) -> bool:
@@ -63,19 +66,20 @@ def _media_kind(mimetype: str) -> str:
 
 def _metadata(media: dict[str, Any]) -> dict[str, Any]:
     raw = media.get("metadata")
-    if isinstance(raw, dict):
+    if is_json_object(raw):
         return raw
     try:
-        parsed = json.loads(raw) if raw else {}
+        parsed: object = json.loads(raw) if raw else {}
     except ValueError:
         return {}
-    return parsed if isinstance(parsed, dict) else {}
+    return parsed if is_json_object(parsed) else {}
 
 
 def unlock_price(item: dict[str, Any]) -> float:
     """Dollars to unlock an accountMedia or bundle (prices are in thousandths)."""
-    flags = (item.get("permissions") or {}).get("permissionFlags") or []
-    prices = [
+    permissions: dict[str, Any] = item.get("permissions") or {}
+    flags: list[dict[str, Any]] = permissions.get("permissionFlags") or []
+    prices: list[int] = [
         flag.get("price") or 0
         for flag in flags
         if flag.get("flags") == PPV_PERMISSION
@@ -160,7 +164,8 @@ def resolve_account_media(
     neither a usable media nor preview URL are dropped, but still count
     towards the price. A priced ``bundle`` replaces its members' prices.
     """
-    by_id = {item["id"]: item for item in aggregation.get("accountMedia") or []}
+    account_media_items: list[dict[str, Any]] = aggregation.get("accountMedia") or []
+    by_id = {item["id"]: item for item in account_media_items}
     media: list[Media] = []
     previews: list[int] = []
     priced: list[dict[str, Any]] = [b for b in bundles or [] if unlock_price(b)]
@@ -198,7 +203,8 @@ def resolve_attachments(
     aggregation: dict[str, Any],
 ) -> ResolvedMedia:
     """Media for post/message attachments (single media and bundles, in order)."""
-    bundles = {b["id"]: b for b in aggregation.get("accountMediaBundles") or []}
+    raw_bundles: list[dict[str, Any]] = aggregation.get("accountMediaBundles") or []
+    bundles = {b["id"]: b for b in raw_bundles}
     account_media_ids: list[str] = []
     attached_bundles: list[dict[str, Any]] = []
     for attachment in sorted(attachments, key=lambda a: a.get("pos", 0)):

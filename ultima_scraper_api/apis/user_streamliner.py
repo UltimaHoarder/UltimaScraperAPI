@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from ultima_scraper_api.helpers.json_values import is_json_object
 from ultima_scraper_api.managers.job_manager.jobs.custom_job import CustomJob
 from ultima_scraper_api.managers.session_manager import AuthedSession, SessionManager
 
 if TYPE_CHECKING:
     import ultima_scraper_api.apis.fansly.classes as fansly_classes
     import ultima_scraper_api.apis.onlyfans.classes as onlyfans_classes
+    from ultima_scraper_api.managers.scrape_manager import ScrapeManager
 
     auth_types = (
         onlyfans_classes.auth_model.OnlyFansAuthModel
@@ -61,6 +63,9 @@ class Cache:
 
 
 class StreamlinedUser[T, TAPI]:
+    # Each site's user model creates its typed ScrapeManager in __init__.
+    scrape_manager: ScrapeManager[Any, Any]
+
     def __init__(self, authed: T) -> None:
         self.username: str
         self.__authed = authed
@@ -80,12 +85,13 @@ class StreamlinedUser[T, TAPI]:
         The scrape cache is a working set. It must not become a second, process-
         lifetime copy of content that has already been written to PostgreSQL.
         """
-        scraped = self.scrape_manager.scraped  # type: ignore[attr-defined]
-        selected_names = names or tuple(vars(scraped))
+        # The site's CategorizedContent: one dict of content per category.
+        scraped: dict[str, Any] = self.scrape_manager.scraped.__dict__
+        selected_names = names or tuple(scraped)
         released = 0
         for name in selected_names:
-            cached = vars(scraped).get(name)
-            if not isinstance(cached, dict):
+            cached = scraped.get(name)
+            if not is_json_object(cached):
                 continue
             released += len(cached)
             cached.clear()

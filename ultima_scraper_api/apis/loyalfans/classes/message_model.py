@@ -9,6 +9,7 @@ from ultima_scraper_api.apis.loyalfans import (
     SiteContent,
     parse_time,
 )
+from ultima_scraper_api.helpers.json_values import json_object
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.loyalfans.classes.user_model import UserModel
@@ -27,7 +28,7 @@ def message_media(
     media: list[Media] = []
     for position, item in enumerate(option.get("media") or []):
         index = item.get("index", position)
-        images = item.get("images") if isinstance(item.get("images"), dict) else {}
+        images = json_object(item.get("images"))
         url = item.get("video_url") or item.get("url") or images.get("original")
         media.append(
             Media(

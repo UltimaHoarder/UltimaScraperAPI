@@ -18,6 +18,7 @@ from ultima_scraper_api.apis.darkfans.urls import (
     STANDARD_URL,
     APIRoutes,
 )
+from ultima_scraper_api.helpers.json_values import is_json_object
 from ultima_scraper_api.managers.session_manager import AuthedSession
 
 DEFAULT_USER_AGENT = (
@@ -99,8 +100,8 @@ class DarkFansAuthenticator:
             status, result, _ = await call_api(self.auth_session, APIRoutes().me())
         self.errors.clear()
         data = result.get("data") if status == 200 else None
-        me = data.get("attributes") if isinstance(data, dict) else None
-        if isinstance(me, dict) and me.get("id"):
+        me = data.get("attributes") if is_json_object(data) else None
+        if is_json_object(me) and me.get("id"):
             self.__raw__ = me
             self.auth_details.active = True
         else:

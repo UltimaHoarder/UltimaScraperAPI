@@ -45,6 +45,9 @@ class Cache:
 
 
 class StreamlinedAuth[T, TAPI, TAuthDetails]:
+    # Each site model keeps its own user models here, keyed by user id.
+    users: dict[int, Any]
+
     def __init__(self, authenticator: T) -> None:
         self.authenticator = authenticator
         self.auth_session: AuthedSession = authenticator.auth_session  # type:ignore
@@ -74,7 +77,7 @@ class StreamlinedAuth[T, TAPI, TAuthDetails]:
         if primary_user_id == normalized_id:
             return False
 
-        user = self.users.pop(normalized_id, None)  # type: ignore[attr-defined]
+        user = self.users.pop(normalized_id, None)
         if user is None:
             return False
 

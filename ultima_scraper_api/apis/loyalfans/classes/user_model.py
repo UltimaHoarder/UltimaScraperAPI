@@ -13,6 +13,11 @@ from ultima_scraper_api.apis.loyalfans.classes import (
 from ultima_scraper_api.apis.loyalfans.urls import APIRoutes, Routes
 from ultima_scraper_api.apis.pagination import ScrapeProgress, paginate
 from ultima_scraper_api.apis.user_streamliner import StreamlinedUser
+from ultima_scraper_api.helpers.json_values import (
+    is_json_array,
+    is_json_object,
+    json_object,
+)
 from ultima_scraper_api.helpers.site_ids import native_id_to_db_id
 from ultima_scraper_api.managers.scrape_manager import (
     ScrapeManager,
@@ -41,7 +46,7 @@ def split_user(option: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     user under "user" beside profile/counters/prices; post owners, chat
     partners and list members are bare users."""
     nested = option.get("user")
-    if isinstance(nested, dict):
+    if is_json_object(nested):
         return nested, option
     return option, {}
 
@@ -84,21 +89,21 @@ class UserModel(StreamlinedUser["LoyalFansAuthModel", "LoyalFansAPI"]):
 
     def _apply(self, user: dict[str, Any], extras: dict[str, Any]) -> None:
         photo = user.get("profile_photo")
-        if isinstance(photo, dict):
-            self.avatar = (photo.get("images") or {}).get("original") or self.avatar
+        if is_json_object(photo):
+            self.avatar = json_object(photo.get("images")).get("original") or self.avatar
         cover = user.get("cover_photo")
-        if isinstance(cover, dict):
+        if is_json_object(cover):
             self.header = cover.get("url_original") or cover.get("url") or self.header
         created = user.get("created_at")
-        if isinstance(created, dict):
+        if is_json_object(created):
             self.join_date = created.get("date") or self.join_date
         profile = extras.get("profile")
-        if isinstance(profile, dict):
+        if is_json_object(profile):
             self.profile_loaded = True
             self.about = profile.get("description") or self.about
             self.twitter = profile.get("twitter") or self.twitter
         prices = extras.get("prices")
-        if isinstance(prices, dict) and isinstance(prices.get("subscription_price"), dict):
+        if is_json_object(prices) and isinstance(prices.get("subscription_price"), dict):
             self.subscription_price = prices["subscription_price"].get("value")
         if isinstance(extras.get("counters"), dict):
             self.counters = extras["counters"]
@@ -173,7 +178,7 @@ class UserModel(StreamlinedUser["LoyalFansAuthModel", "LoyalFansAPI"]):
         label: str = "",
         store: bool = True,
         cache: bool = False,
-    ) -> AsyncGenerator[PostModel, None]:
+    ) -> AsyncGenerator[PostModel]:
         """The timeline newest first, then the video store; ``limit`` caps the total.
 
         Store videos are posts that never appear on the timeline. The first
@@ -213,7 +218,7 @@ class UserModel(StreamlinedUser["LoyalFansAuthModel", "LoyalFansAPI"]):
         """One post by its slug (the end of its URL) or uid."""
         result = await self.get_authed().call(APIRoutes().post(str(identifier)))
         item = result.get("post")
-        return post_model.PostModel(item, self) if isinstance(item, dict) else None
+        return post_model.PostModel(item, self) if is_json_object(item) else None
 
     # --- messages --------------------------------------------------------------------
 
@@ -237,7 +242,7 @@ class UserModel(StreamlinedUser["LoyalFansAuthModel", "LoyalFansAPI"]):
         *,
         max_items: int | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[MessageModel, None]:
+    ) -> AsyncGenerator[MessageModel]:
         """The conversation with this user, newest first.
 
         Older pages follow the response's ``mid_token``; the last page has none.
@@ -248,7 +253,7 @@ class UserModel(StreamlinedUser["LoyalFansAuthModel", "LoyalFansAPI"]):
 
         async def fetch(token: str | None) -> tuple[list[MessageModel], str | None]:
             result = await authed.call(APIRoutes().conversation(self.uid, token))
-            raw = result.get("messages") or []
+            raw: list[Any] = result.get("messages") or []
             messages = [message_model.MessageModel(item, self) for item in raw]
             return messages, (result.get("mid_token") or None) if raw else None
 
@@ -280,16 +285,17 @@ class UserModel(StreamlinedUser["LoyalFansAuthModel", "LoyalFansAPI"]):
         *,
         max_items: int | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[StoryModel, None]:
+    ) -> AsyncGenerator[StoryModel]:
         """The creator's live stories (POST /stories {slug}), oldest first."""
         result = await self.get_authed().call(APIRoutes().stories(), {"slug": self.username})
         progress = ScrapeProgress(
             self, "Stories", job_id=job_id, total_items=max_items, on_progress=on_progress
         )
         count = 0
-        for group in result.get("list") or []:
-            for raw in group if isinstance(group, list) else [group]:
-                owner = raw.get("owner") or {}
+        groups: list[Any] = result.get("list") or []
+        for group in groups:
+            for raw in group if is_json_array(group) else [group]:
+                owner: dict[str, Any] = raw.get("owner") or {}
                 if owner.get("uid") not in (None, self.uid):
                     continue
                 if max_items is not None and count >= max_items:
@@ -304,7 +310,8 @@ class UserModel(StreamlinedUser["LoyalFansAuthModel", "LoyalFansAPI"]):
         async def page(number: int) -> tuple[list[HighlightModel], dict[str, Any]]:
             body = {"slug": self.username, "page": number, "limit": HIGHLIGHT_PAGE}
             result = await self.get_authed().call(APIRoutes().highlights(), body)
-            items = [story_model.HighlightModel(raw, self) for raw in result.get("list") or []]
+            raw_list: list[Any] = result.get("list") or []
+            items = [story_model.HighlightModel(raw, self) for raw in raw_list]
             return items, result.get("pagination") or result.get("page_meta") or {}
 
         async with aclosing(numbered_pages(page)) as values:
@@ -317,7 +324,7 @@ class UserModel(StreamlinedUser["LoyalFansAuthModel", "LoyalFansAPI"]):
         *,
         max_items: int | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[StoryModel, None]:
+    ) -> AsyncGenerator[StoryModel]:
         """Every story kept in a highlight, once each (a story can sit in several)."""
         seen: set[str] = set()
         count = 0

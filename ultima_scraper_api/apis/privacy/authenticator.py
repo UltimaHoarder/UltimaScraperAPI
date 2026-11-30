@@ -14,6 +14,7 @@ from ultima_scraper_api.apis.privacy.urls import (
     STANDARD_URL,
     APIRoutes,
 )
+from ultima_scraper_api.helpers.json_values import is_json_object
 from ultima_scraper_api.managers.session_manager import AuthedSession
 
 DEFAULT_USER_AGENT = (
@@ -30,7 +31,7 @@ def token_claims(token: str) -> dict[str, Any]:
         claims = json.loads(decoded)
     except (IndexError, ValueError):
         return {}
-    return claims if isinstance(claims, dict) else {}
+    return claims if is_json_object(claims) else {}
 
 
 class PrivacyAuthenticator:
@@ -112,7 +113,7 @@ class PrivacyAuthenticator:
         return bool(self.auth_details.active)
 
     async def resolve_auth_errors(self, response: dict[str, Any] | Any):
-        if not isinstance(response, dict) or "error" not in response:
+        if not is_json_object(response) or "error" not in response:
             self.errors.clear()
             return
         error = ErrorDetails(response)

@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -169,7 +170,7 @@ class FanslyAPI(StreamlinedAPI):
             self.Messages: dict[int, MessageModel] = {}
             self.Posts: dict[int, PostModel] = {}
 
-        def __iter__(self):
+        def __iter__(self) -> Iterator[tuple[str, Any]]:
             yield from self.__dict__.items()
 
         def get_keys(self):

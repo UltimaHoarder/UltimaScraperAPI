@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -11,6 +11,12 @@ from ultima_scraper_api.apis.privacy.classes.chat_model import ChatModel
 from ultima_scraper_api.apis.privacy.classes.subscription_model import SubscriptionModel
 from ultima_scraper_api.apis.privacy.classes.user_model import UserModel
 from ultima_scraper_api.apis.privacy.urls import APIRoutes
+from ultima_scraper_api.helpers.json_values import (
+    is_json_array,
+    is_json_object,
+    json_array,
+    json_object,
+)
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.onlyfans.classes.only_drm import OnlyDRM
@@ -22,12 +28,15 @@ if TYPE_CHECKING:
 
 
 def _page_items(result: Any, key: str) -> list[dict[str, Any]]:
-    return (result.get(key) or []) if isinstance(result, dict) else []
+    return json_array(json_object(result).get(key))
 
 
 async def _pages(
-    fetch_page, *, max_items: int | None, identity
-) -> AsyncGenerator[Any, None]:
+    fetch_page: Callable[[int], Awaitable[list[dict[str, Any]]]],
+    *,
+    max_items: int | None,
+    identity: Callable[[dict[str, Any]], Any],
+) -> AsyncGenerator[Any]:
     """Page-numbered lists (page=1, 2, ...) until a page is empty or repeats.
 
     The page size is the server's, so a short page does not prove the end;
@@ -100,7 +109,7 @@ class PrivacyAuthModel(StreamlinedAuth["PrivacyAuthenticator", "PrivacyAPI", "Au
     async def get_me(self):
         """The signed-in account again (GET /profile/users/me/context)."""
         context = await self.get_requester().json_request(APIRoutes().me_context())
-        if not isinstance(context, dict) or "error" in context:
+        if not is_json_object(context) or "error" in context:
             return None
         self.user.merge({**context, "uid": self.id})
         self.update()
@@ -135,7 +144,7 @@ class PrivacyAuthModel(StreamlinedAuth["PrivacyAuthenticator", "PrivacyAPI", "Au
             APIRoutes().public_profile_posts(name, skip=0, take=1),
         ):
             result: Any = await requester.json_request(link)
-            items = result if isinstance(result, list) else _page_items(result, "items")
+            items = result if is_json_array(result) else _page_items(result, "items")
             if items and items[0].get("creator"):
                 return self.resolve_user(items[0]["creator"])
         return None
@@ -193,7 +202,7 @@ class PrivacyAuthModel(StreamlinedAuth["PrivacyAuthenticator", "PrivacyAPI", "Au
         *,
         query: str | None = None,
         cache: bool = False,
-    ) -> AsyncGenerator[ChatModel, None]:
+    ) -> AsyncGenerator[ChatModel]:
         """Chat rooms newest first; ``query`` keeps rooms whose partner name matches.
 
         The rooms route has no search parameter, so ``query`` filters locally.
@@ -225,7 +234,7 @@ class PrivacyAuthModel(StreamlinedAuth["PrivacyAuthenticator", "PrivacyAPI", "Au
         if user.id in self.rooms:
             return self.rooms[user.id]
         result = await self.get_requester().json_request(APIRoutes().chat_room(user.id))
-        room = result.get("room") if isinstance(result, dict) else None
+        room = result.get("room") if is_json_object(result) else None
         if not room or not room.get("roomId"):
             return None
         self.rooms[user.id] = room["roomId"]

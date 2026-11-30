@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
+from ultima_scraper_api.helpers.json_values import is_json_object
 from ultima_scraper_api.helpers.site_ids import native_id_to_db_id
 
 if TYPE_CHECKING:
@@ -45,7 +46,7 @@ def parse_duration(value: Any) -> float | None:
 
 def parse_price(value: Any) -> tuple[float, str | None]:
     """(amount, currency): posts send {amount, currencyCode, ...}, messages a number."""
-    if isinstance(value, dict):
+    if is_json_object(value):
         return float(value.get("amount") or 0), value.get("currencyCode")
     try:
         return float(value or 0), None
@@ -116,12 +117,12 @@ class SiteContent:
         self.preview: list[int] = []
         self.price: float = 0.0
 
-    def url_picker(self, media_item: Media, video_quality: str = ""):
-        url = media_item.get("url")
+    def url_picker(self, media_item: Media, video_quality: str = "") -> ParseResult | None:
+        url: str | None = media_item.get("url")
         return urlparse(url) if url and media_item.get("canView") else None
 
-    def preview_url_picker(self, media_item: Media):
-        thumb = media_item.get("thumbUrl") or media_item.get("coverUrl")
+    def preview_url_picker(self, media_item: Media) -> ParseResult | None:
+        thumb: str | None = media_item.get("thumbUrl") or media_item.get("coverUrl")
         return urlparse(thumb) if thumb else None
 
     def get_author(self):

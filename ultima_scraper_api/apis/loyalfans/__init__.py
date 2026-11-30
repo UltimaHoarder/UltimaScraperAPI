@@ -17,9 +17,14 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
 from ultima_scraper_api.apis.pagination import ScrapeProgress, paginate
+from ultima_scraper_api.helpers.json_values import (
+    is_json_object,
+    json_array,
+    json_object,
+)
 from ultima_scraper_api.helpers.site_ids import native_id_to_db_id
 
 if TYPE_CHECKING:
@@ -38,7 +43,7 @@ MEDIA_KINDS = {
 
 def parse_time(value: Any) -> datetime | None:
     """Dates come as {"date": "2026-01-07 20:13:29", "timezone": "UTC", ...}."""
-    if isinstance(value, dict):
+    if is_json_object(value):
         value = value.get("date")
     if not value:
         return None
@@ -54,14 +59,14 @@ async def numbered_pages(
     *,
     max_items: int | None = None,
     progress: ScrapeProgress | None = None,
-) -> AsyncGenerator[Any, None]:
+) -> AsyncGenerator[Any]:
     """Page-numbered lists (page=1, 2, ...) until a page is empty or its
     ``page_meta``/``pagination`` says it was the last."""
 
     async def fetch(page: int | None) -> tuple[list[Any], int | None]:
         number = page or 1
         items, meta = await fetch_page(number)
-        last = meta.get("last_page") if isinstance(meta, dict) else None
+        last = meta.get("last_page") if is_json_object(meta) else None
         more = bool(items) and (last is None or number < int(last))
         return items, (number + 1 if more else None)
 
@@ -137,7 +142,7 @@ def post_media(option: dict[str, Any], created_at: datetime | None) -> list[Medi
     """
     media: list[Media] = []
     video = option.get("video_object")
-    if option.get("video") and isinstance(video, dict) and video.get("uid"):
+    if option.get("video") and is_json_object(video) and video.get("uid"):
         media.append(
             Media(
                 video,
@@ -149,11 +154,10 @@ def post_media(option: dict[str, Any], created_at: datetime | None) -> list[Medi
                 preview_url=video.get("poster"),
             )
         )
-    photos = option.get("photos")
-    for photo in (photos.get("photos") or []) if isinstance(photos, dict) else []:
+    for photo in json_array(json_object(option.get("photos")).get("photos")):
         if not photo.get("uid"):
             continue
-        images = photo.get("images") or {}
+        images: dict[str, Any] = photo.get("images") or {}
         media.append(
             Media(
                 photo,
@@ -180,12 +184,12 @@ class SiteContent:
         self.preview: list[int] = []
         self.price: float = 0.0
 
-    def url_picker(self, media_item: Media, video_quality: str = ""):
-        url = media_item.get("url")
+    def url_picker(self, media_item: Media, video_quality: str = "") -> ParseResult | None:
+        url: str | None = media_item.get("url")
         return urlparse(url) if url and media_item.get("canView") else None
 
-    def preview_url_picker(self, media_item: Media):
-        preview = media_item.get("preview_url")
+    def preview_url_picker(self, media_item: Media) -> ParseResult | None:
+        preview: str | None = media_item.get("preview_url")
         return urlparse(preview) if preview else None
 
     def get_author(self):

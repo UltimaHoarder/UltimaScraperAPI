@@ -26,9 +26,10 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
 from ultima_scraper_api.apis.pagination import ScrapeProgress, paginate
+from ultima_scraper_api.helpers.json_values import is_json_array, is_json_object
 from ultima_scraper_api.helpers.site_ids import native_id_to_db_id
 
 if TYPE_CHECKING:
@@ -43,9 +44,9 @@ DRM_PROVIDER = "fastevo-drm"
 
 def attributes(item: Any) -> dict[str, Any]:
     """The object inside a JSON:API-style ``{"type", "attributes"}`` wrapper."""
-    if isinstance(item, dict):
+    if is_json_object(item):
         inner = item.get("attributes")
-        return inner if isinstance(inner, dict) else item
+        return inner if is_json_object(inner) else item
     return {}
 
 
@@ -64,7 +65,7 @@ def parse_time(value: Any) -> datetime | None:
 
 def price_of(value: Any) -> float:
     """``{"amount": 1500, "currency": "USD"}`` (cents) -> 15.0."""
-    if isinstance(value, dict):
+    if is_json_object(value):
         value = value.get("amount")
     try:
         return float(value or 0) / 100
@@ -83,7 +84,7 @@ async def numbered_pages(
     per_page: int,
     max_items: int | None = None,
     progress: ScrapeProgress | None = None,
-) -> AsyncGenerator[Any, None]:
+) -> AsyncGenerator[Any]:
     """Page-numbered lists (page=1, 2, ...).
 
     Paging stops at ``meta.pagination.totalPages`` when the response has it,
@@ -93,8 +94,8 @@ async def numbered_pages(
     async def fetch(page: int | None) -> tuple[list[Any], int | None]:
         number = page or 1
         items, meta = await fetch_page(number)
-        pagination = meta.get("pagination") if isinstance(meta, dict) else None
-        total_pages = pagination.get("totalPages") if isinstance(pagination, dict) else None
+        pagination = meta.get("pagination") if is_json_object(meta) else None
+        total_pages = pagination.get("totalPages") if is_json_object(pagination) else None
         if total_pages is not None:
             more = bool(items) and number < int(total_pages)
         else:
@@ -227,8 +228,8 @@ def file_media(
 
 def files_media(files: Any, created_at: datetime | None) -> list[Media]:
     media: list[Media] = []
-    for file in files if isinstance(files, list) else []:
-        item = file_media(file, created_at) if isinstance(file, dict) else None
+    for file in files if is_json_array(files) else []:
+        item = file_media(file, created_at) if is_json_object(file) else None
         if item is not None:
             media.append(item)
     return media
@@ -247,12 +248,12 @@ class SiteContent:
         self.preview: list[int] = []
         self.price: float = 0.0
 
-    def url_picker(self, media_item: Media, video_quality: str = ""):
-        url = media_item.get("url")
+    def url_picker(self, media_item: Media, video_quality: str = "") -> ParseResult | None:
+        url: str | None = media_item.get("url")
         return urlparse(url) if url and media_item.get("canView") else None
 
-    def preview_url_picker(self, media_item: Media):
-        preview = media_item.get("preview_url")
+    def preview_url_picker(self, media_item: Media) -> ParseResult | None:
+        preview: str | None = media_item.get("preview_url")
         return urlparse(preview) if preview else None
 
     def get_author(self):
