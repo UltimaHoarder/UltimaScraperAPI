@@ -9,7 +9,7 @@ from .manager import WebSocketManager
 from .protocol import WebSocketProtocol
 
 __all__ = [
-    "WebSocketManager",
     "WebSocketConnection",
+    "WebSocketManager",
     "WebSocketProtocol",
 ]

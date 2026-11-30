@@ -33,12 +33,10 @@ class WebSocketProtocol(ABC):
         Should set self._websocket to the connected websocket instance.
         Handles site-specific connection URL, headers, authentication, etc.
         """
-        pass
 
     @abstractmethod
     async def disconnect(self) -> None:
         """Close WebSocket connection."""
-        pass
 
     @abstractmethod
     async def send(self, data: dict[str, Any]) -> None:
@@ -47,7 +45,6 @@ class WebSocketProtocol(ABC):
         Args:
             data: Data to send (will be site-specifically formatted)
         """
-        pass
 
     @abstractmethod
     async def receive(self) -> dict[str, Any]:
@@ -56,7 +53,6 @@ class WebSocketProtocol(ABC):
         Returns:
             Parsed message dict (site-specific format)
         """
-        pass
 
     @property
     @abstractmethod
@@ -66,7 +62,6 @@ class WebSocketProtocol(ABC):
         Returns:
             True if connected, False otherwise
         """
-        pass
 
     @property
     @abstractmethod
@@ -76,4 +71,3 @@ class WebSocketProtocol(ABC):
         Returns:
             WebSocket URL (e.g., wss://...)
         """
-        pass

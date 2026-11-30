@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import functools
+import importlib.util
 import json
 import os
 import platform
@@ -9,7 +10,7 @@ import shutil
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Type, TypeVar, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
 import orjson
 import requests
@@ -31,12 +32,7 @@ os_name = platform.system()
 
 
 def clean_text(string: str, remove_spaces: bool = False):
-    try:
-        import lxml as unused_lxml_  # type: ignore
-
-        html_parser = "lxml"
-    except ImportError:
-        html_parser = "html.parser"
+    html_parser = "lxml" if importlib.util.find_spec("lxml") else "html.parser"
     matches = ["\n", "<br>"]
     for m in matches:
         string = string.replace(m, " ").strip()
@@ -89,10 +85,7 @@ def object_to_json(item: Any):
     return _json
 
 
-T = TypeVar("T")
-
-
-def get_config(config_path: Path, config_class: Type[T]) -> tuple[T, bool]:
+def get_config[T](config_path: Path, config_class: type[T]) -> tuple[T, bool]:
     json_config = import_json(config_path)
     if "supported" in json_config:
         config_path.rename(config_path.parent.joinpath("old_config.json"))
@@ -100,7 +93,7 @@ def get_config(config_path: Path, config_class: Type[T]) -> tuple[T, bool]:
     new_json_config = old_json_config
     converted_object = config_class(**new_json_config)
     new_json_config = object_to_json(converted_object)
-    updated = True if json_config else False
+    updated = bool(json_config)
     status = "updated" if updated else "created"
     if new_json_config != old_json_config:
         export_json(new_json_config, config_path)
@@ -109,9 +102,6 @@ def get_config(config_path: Path, config_class: Type[T]) -> tuple[T, bool]:
         )
 
     return converted_object, updated
-
-
-from ultima_scraper_api.config import Settings
 
 
 def open_partial(path: Path) -> BinaryIO:
@@ -140,7 +130,7 @@ async def send_webhook(
             embed.add_field("username", username)
             message.embeds.append(embed)
             message = orjson.loads(json.dumps(message, default=lambda o: o.__dict__))
-            requests.post(webhook_link, json=message)
+            await asyncio.to_thread(requests.post, webhook_link, json=message)
     if category == "download_webhook":
         subscriptions = await item.get_subscriptions()
         for subscription in subscriptions:
@@ -159,7 +149,7 @@ async def send_webhook(
                     message = orjson.loads(
                         json.dumps(message, default=lambda o: o.__dict__)
                     )
-                    requests.post(webhook_link, json=message)
+                    await asyncio.to_thread(requests.post, webhook_link, json=message)
 
 
 def find_between(s: str, start: str, end: str):
@@ -209,14 +199,14 @@ async def replace_path(old_string: str, new_string: str, path: Path):
 
 
 def get_current_month_dates():
-    current_date = datetime.today()
+    current_date = datetime.now().astimezone()
     first_day = current_date.replace(day=1)
     last_day = first_day + relativedelta(months=1, days=-1)
     return first_day, last_day
 
 
 def get_date_range_past_days(days: int = 31):
-    current_date = datetime.today()
+    current_date = datetime.now().astimezone()
     first_day = current_date - timedelta(days=days)
     return first_day, current_date
 
@@ -224,20 +214,14 @@ def get_date_range_past_days(days: int = 31):
 def date_between_custom_range(
     date_value: datetime, start_date: datetime, end_date: datetime
 ):
-    if start_date < date_value < end_date:
-        return True
-    else:
-        return False
+    return start_date < date_value < end_date
 
 
 def date_between_cur_month(date_value: datetime):
-    current_date = datetime.today()
+    current_date = datetime.now().astimezone()
     first_day = current_date.replace(day=1)
     last_day = first_day + relativedelta(months=1, days=-1)
-    if first_day.date() < date_value.date() < last_day.date():
-        return True
-    else:
-        return False
+    return first_day.date() < date_value.date() < last_day.date()
 
 
 def split_string(identifiers: str):

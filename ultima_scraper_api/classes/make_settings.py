@@ -1,20 +1,22 @@
 from __future__ import annotations
 
 import copy
-import uuid as uuid
+import uuid
 from pathlib import Path
-from typing import Any, Literal, Tuple, get_args
+from typing import Any, Literal, get_args
 
 import orjson
 from yarl import URL
 
 site_name_literals = Literal["OnlyFans", "Fansly"]
-site_names: Tuple[site_name_literals, ...] = get_args(site_name_literals)
+site_names: tuple[site_name_literals, ...] = get_args(site_name_literals)
 
 current_version = None
 
 
-def fix(config: dict[str, Any] = {}) -> dict[str, Any]:
+def fix(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    if config is None:
+        config = {}
     global current_version
     if config:
         info = config.get("info", {})
@@ -32,26 +34,36 @@ def fix(config: dict[str, Any] = {}) -> dict[str, Any]:
 
 
 class SiteSettings:
-    def __init__(self, option: dict[str, Any] = {}):
+    def __init__(self, option: dict[str, Any] | None = None):
+        if option is None:
+            option = {}
         option = self.update_site_settings(option)
 
         class jobs:
-            def __init__(self, option: dict[str, Any] = {}) -> None:
+            def __init__(self, option: dict[str, Any] | None = None) -> None:
+                if option is None:
+                    option = {}
                 self.scrape = scrape(option.get("scrape", {}))
                 self.metadata = metadata(option.get("metadata", {}))
 
         class scrape:
-            def __init__(self, option: dict[str, bool] = {}) -> None:
+            def __init__(self, option: dict[str, bool] | None = None) -> None:
+                if option is None:
+                    option = {}
                 self.subscriptions = option.get("subscriptions", True)
                 self.messages = option.get("messages", True)
                 self.paid_contents = option.get("paid_contents", True)
 
         class browser:
-            def __init__(self, option: dict[str, bool] = {}) -> None:
+            def __init__(self, option: dict[str, bool] | None = None) -> None:
+                if option is None:
+                    option = {}
                 self.auth = option.get("auth", True)
 
         class metadata:
-            def __init__(self, option: dict[str, bool] = {}) -> None:
+            def __init__(self, option: dict[str, bool] | None = None) -> None:
+                if option is None:
+                    option = {}
                 self.posts = option.get("posts", True)
                 self.comments = option.get("comments", True)
 
@@ -134,8 +146,8 @@ class SiteSettings:
                         )
                         new_options["jobs"] = new_value
                     else:
-                        new_options_2 = copy.copy(options[key]["scrape"])
-                        for scrape_key, scrape_value in options[key]["scrape"].items():
+                        new_options_2 = copy.copy(value["scrape"])
+                        for scrape_key, scrape_value in value["scrape"].items():
                             match scrape_key:
                                 case "paid_content":
                                     new_options_2["paid_contents"] = scrape_value
@@ -153,37 +165,47 @@ class SiteSettings:
 
     def check_if_user_in_auto(self, value: str):
         auto_model_choice = self.auto_model_choice
-        if isinstance(auto_model_choice, (list, tuple)):
-            if any(map(lambda x: x == value, auto_model_choice)):
-                return True
-        elif auto_model_choice == value or auto_model_choice is True:
+        if isinstance(auto_model_choice, (list, tuple)) and any(
+            x == value for x in auto_model_choice
+        ):
             return True
-        else:
-            return False
+        return bool(auto_model_choice == value or auto_model_choice is True)
 
 
-class Settings(object):
+class Settings:
     def __init__(
         self,
         auto_site_choice: str = "",
         export_type: str = "json",
         max_threads: int = -1,
         min_drive_space: int = 0,
-        helpers: dict[str, bool] = {},
-        webhooks: dict[str, Any] = {},
+        helpers: dict[str, bool] | None = None,
+        webhooks: dict[str, Any] | None = None,
         exit_on_completion: bool = False,
         infinite_loop: bool = True,
         loop_timeout: int = 0,
         dynamic_rules_link: str = "https://raw.githubusercontent.com/DATAHOARDERS/dynamic-rules/main/onlyfans.json",
-        proxies: list[str] = [],
+        proxies: list[str] | None = None,
         cert: str = "",
         random_string: str = "",
-        tui: dict[str, bool] = {},
+        tui: dict[str, bool] | None = None,
     ):
+        if tui is None:
+            tui = {}
+        if proxies is None:
+            proxies = []
+        if webhooks is None:
+            webhooks = {}
+        if helpers is None:
+            helpers = {}
         class webhooks_settings:
-            def __init__(self, option: dict[str, Any] = {}) -> None:
+            def __init__(self, option: dict[str, Any] | None = None) -> None:
+                if option is None:
+                    option = {}
                 class webhook_template:
-                    def __init__(self, option: dict[str, Any] = {}) -> None:
+                    def __init__(self, option: dict[str, Any] | None = None) -> None:
+                        if option is None:
+                            option = {}
                         self.webhooks = option.get("webhooks", [])
                         self.status = option.get("status", None)
                         self.hide_sensitive_info = option.get(
@@ -191,7 +213,9 @@ class Settings(object):
                         )
 
                 class auth_webhook:
-                    def __init__(self, option: dict[str, Any] = {}) -> None:
+                    def __init__(self, option: dict[str, Any] | None = None) -> None:
+                        if option is None:
+                            option = {}
                         self.succeeded = webhook_template(option.get("succeeded", {}))
                         self.failed = webhook_template(option.get("failed", {}))
 
@@ -202,7 +226,9 @@ class Settings(object):
                             return self.failed
 
                 class download_webhook:
-                    def __init__(self, option: dict[str, Any] = {}) -> None:
+                    def __init__(self, option: dict[str, Any] | None = None) -> None:
+                        if option is None:
+                            option = {}
                         self.succeeded = webhook_template(option.get("succeeded", {}))
                         self.failed = webhook_template(option.get("failed", {}))
 
@@ -220,7 +246,9 @@ class Settings(object):
                 )
 
         class helpers_settings:
-            def __init__(self, option: dict[str, bool] = {}) -> None:
+            def __init__(self, option: dict[str, bool] | None = None) -> None:
+                if option is None:
+                    option = {}
                 self.renamer = option.get("renamer", True)
                 self.reformat_media = option.get("reformat_media", True)
                 self.downloader = option.get("downloader", True)
@@ -229,7 +257,9 @@ class Settings(object):
                 )
 
         class tui_settings:
-            def __init__(self, option: dict[str, bool] = {}) -> None:
+            def __init__(self, option: dict[str, bool] | None = None) -> None:
+                if option is None:
+                    option = {}
                 self.active = option.get("active", False)
                 self.host = option.get("host", "localhost")
                 self.port = option.get("port", 2112)
@@ -252,25 +282,39 @@ class Settings(object):
         self.tui = tui_settings(tui)
 
 
-class Config(object):
+class Config:
     def __init__(
         self,
-        info: dict[str, Any] = {},
-        settings: dict[str, Any] = {},
-        supported: dict[str, Any] = {},
+        info: dict[str, Any] | None = None,
+        settings: dict[str, Any] | None = None,
+        supported: dict[str, Any] | None = None,
     ):
-        class Info(object):
+        if supported is None:
+            supported = {}
+        if settings is None:
+            settings = {}
+        if info is None:
+            info = {}
+        class Info:
             def __init__(self) -> None:
                 self.version = 8.0
 
-        class Supported(object):
+        class Supported:
             def __init__(
                 self,
-                onlyfans: dict[str, Any] = {},
-                fansly: dict[str, Any] = {},
-                patreon: dict[str, Any] = {},
-                starsavn: dict[str, Any] = {},
+                onlyfans: dict[str, Any] | None = None,
+                fansly: dict[str, Any] | None = None,
+                patreon: dict[str, Any] | None = None,
+                starsavn: dict[str, Any] | None = None,
             ):
+                if starsavn is None:
+                    starsavn = {}
+                if patreon is None:
+                    patreon = {}
+                if fansly is None:
+                    fansly = {}
+                if onlyfans is None:
+                    onlyfans = {}
                 self.onlyfans = self.OnlyFans(onlyfans)
                 self.fansly = self.Fansly(fansly)
 

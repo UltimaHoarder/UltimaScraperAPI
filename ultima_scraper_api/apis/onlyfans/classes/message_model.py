@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 from ultima_scraper_api.apis.onlyfans import SiteContent
 from ultima_scraper_api.apis.onlyfans.classes.mass_message_model import MassMessageModel
@@ -27,30 +27,30 @@ class MessageModel(SiteContent):
         self.user = user
         self.responseType: str = option.get("responseType", "message")
         self.text: str = option.get("text", "")
-        self.lockedText: Optional[bool] = option.get("lockedText")
-        self.isFree: Optional[bool] = option.get("isFree")
+        self.lockedText: bool | None = option.get("lockedText")
+        self.isFree: bool | None = option.get("isFree")
         self.price: int | None = option.get("price")
-        self.isMediaReady: Optional[bool] = option.get("isMediaReady")
-        self.media_count: Optional[int] = option.get("mediaCount")
+        self.isMediaReady: bool | None = option.get("isMediaReady")
+        self.media_count: int | None = option.get("mediaCount")
         media_data: list[dict[str, Any]] = option.get("media", [])
         self.media: list[MediaModel] = [MediaModel(m, self) for m in media_data]
         self.previews: list[int] = option.get("previews", [])
-        self.isTip: Optional[bool] = option.get("isTip")
-        self.isReportedByMe: Optional[bool] = option.get("isReportedByMe")
+        self.isTip: bool | None = option.get("isTip")
+        self.isReportedByMe: bool | None = option.get("isReportedByMe")
         self.is_from_queue: bool | None = option.get("isFromQueue")
-        self.queue_id: Optional[int] = option.get("queueId")
-        self.canUnsendQueue: Optional[bool] = option.get("canUnsendQueue")
-        self.unsendSecondsQueue: Optional[int] = option.get("unsendSecondsQueue")
-        self.isOpened: Optional[bool] = option.get("isOpened")
-        self.isNew: Optional[bool] = option.get("isNew")
-        self.cancelSeconds: Optional[int] = option.get("cancelSeconds")
-        self.isLiked: Optional[bool] = option.get("isLiked")
-        self.canPurchase: Optional[bool] = option.get("canPurchase")
-        self.canPurchaseReason: Optional[str] = option.get("canPurchaseReason")
-        self.canReport: Optional[bool] = option.get("canReport")
+        self.queue_id: int | None = option.get("queueId")
+        self.canUnsendQueue: bool | None = option.get("canUnsendQueue")
+        self.unsendSecondsQueue: int | None = option.get("unsendSecondsQueue")
+        self.isOpened: bool | None = option.get("isOpened")
+        self.isNew: bool | None = option.get("isNew")
+        self.cancelSeconds: int | None = option.get("cancelSeconds")
+        self.isLiked: bool | None = option.get("isLiked")
+        self.canPurchase: bool | None = option.get("canPurchase")
+        self.canPurchaseReason: str | None = option.get("canPurchaseReason")
+        self.canReport: bool | None = option.get("canReport")
         self.expiredAt: Any = option.get("expiredAt")
         self.created_at: datetime = datetime.fromisoformat(option["createdAt"])
-        self.changedAt: Optional[str] = option.get("changedAt")
+        self.changedAt: str | None = option.get("changedAt")
         if cache:
             author.scrape_manager.scraped.Messages[self.id] = self
         self.mass_message: MassMessageModel | None = None
@@ -163,9 +163,7 @@ class MessageModel(SiteContent):
         return result
 
     def is_mass_message(self):
-        if self.is_from_queue:
-            return True
-        return False
+        return bool(self.is_from_queue)
 
     def is_bought(self):
         if self.price and self.price > 0:

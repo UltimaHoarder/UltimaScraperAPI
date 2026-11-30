@@ -11,12 +11,9 @@ after every page.
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Hashable, Sequence
-from typing import Any, TypeVar
+from typing import Any
 
 from ultima_scraper_api.managers.scrape_manager import ScrapeProgressCallback
-
-C = TypeVar("C", bound=Hashable)
-T = TypeVar("T")
 
 
 class ScrapeProgress:
@@ -65,7 +62,7 @@ class ScrapeProgress:
             await self.on_progress(pages_completed, total_pages, items_so_far)
 
 
-async def paginate(
+async def paginate[C: Hashable, T](
     fetch_page: Callable[[C | None], Awaitable[tuple[Sequence[T], C | None]]],
     *,
     first_cursor: C | None = None,

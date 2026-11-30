@@ -110,7 +110,7 @@ class OnlyFansWebSocket(WebSocketProtocol):
                 )
                 logger.debug("Sent connect frame with auth token")
             except Exception as e:
-                logger.warning(f"Failed to send connect frame: {e}")
+                logger.warning(f"Failed to send connect frame: {e}", exc_info=True)
 
         # Start heartbeat
         self._start_heartbeat()
@@ -134,7 +134,7 @@ class OnlyFansWebSocket(WebSocketProtocol):
             except websockets.ConnectionClosed:
                 pass
             except Exception as e:
-                logger.debug(f"Error closing WebSocket: {e}")
+                logger.debug(f"Error closing WebSocket: {e}", exc_info=True)
             finally:
                 self._websocket = None
 
@@ -197,12 +197,12 @@ class OnlyFansWebSocket(WebSocketProtocol):
                             await self._websocket.send(json.dumps({"act": "ping"}))
                             logger.debug("Sent heartbeat ping")
                         except Exception as e:
-                            logger.debug(f"Heartbeat send failed: {e}")
+                            logger.debug(f"Heartbeat send failed: {e}", exc_info=True)
                             break
             except asyncio.CancelledError:
                 logger.debug("Heartbeat cancelled")
             except Exception as e:
-                logger.debug(f"Heartbeat error: {e}")
+                logger.debug(f"Heartbeat error: {e}", exc_info=True)
 
         self._heartbeat_task = asyncio.create_task(_heartbeat_loop())
 
@@ -228,4 +228,4 @@ class OnlyFansWebSocket(WebSocketProtocol):
                 auth.user.ws_url = new_url
                 logger.info("Refreshed OnlyFans WS URL")
         except Exception as exc:
-            logger.warning(f"Failed to refresh WS credentials: {exc}")
+            logger.warning(f"Failed to refresh WS credentials: {exc}", exc_info=True)

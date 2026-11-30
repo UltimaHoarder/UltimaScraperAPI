@@ -64,6 +64,7 @@ asyncio.run(check())
 """
     result = subprocess.run(
         [sys.executable, "-c", script],
+        check=False,
         cwd=Path(__file__).resolve().parents[1],
         capture_output=True,
         text=True,

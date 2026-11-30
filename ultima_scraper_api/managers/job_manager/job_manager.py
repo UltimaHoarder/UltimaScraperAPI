@@ -45,7 +45,7 @@ class JobManager:
                 job.task = module(*local_args)
                 self.jobs.append(job)
             case _:
-                raise Exception(f"Could not create job: {value}")
+                raise ValueError(f"Could not create job: {value}")
         return job
 
     def add_media_type_to_jobs(self, media_type: str | list[str]):
@@ -70,5 +70,5 @@ class JobManager:
             except Exception as e:
                 print(f"Error processing {job.title} ({job.type}): {e}")
                 print(e.__traceback__)
-                raise e
+                raise
             # print(f'{job.type} has been processed')

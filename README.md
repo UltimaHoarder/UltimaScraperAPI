@@ -1,6 +1,6 @@
 # UltimaScraperAPI
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![Version](https://img.shields.io/badge/version-3.0.0b4-green.svg)](https://github.com/UltimaHoarder/UltimaScraperAPI/releases)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
@@ -59,7 +59,7 @@ UltimaScraperAPI is a modular Python scraping framework designed to interact wit
 
 ## 📋 Requirements
 
-- **Python**: 3.10, 3.11, 3.12, 3.13, or 3.14 (but less than 4.0)
+- **Python**: 3.12, 3.13, or 3.14 (but less than 4.0)
 - **Package Manager**: [uv](https://github.com/astral-sh/uv) (recommended) or pip
 - **Optional**: Redis 6.2+ for caching and session management
 

@@ -1,11 +1,8 @@
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ultima_scraper_api.apis.onlyfans import SiteContent
 from ultima_scraper_api.apis.onlyfans.classes.stat import MediaStatsModel
 from ultima_scraper_api.apis.onlyfans.classes.user_model import UserModel
-
-if TYPE_CHECKING:
-    from ultima_scraper_api.apis.onlyfans.classes.user_model import UserModel
 
 
 class VaultItemModel(SiteContent):

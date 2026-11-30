@@ -138,18 +138,18 @@ class RedisManager:
                 await self._pubsub.unsubscribe()  # type: ignore
                 await self._pubsub.close()
             except Exception as exc:
-                logger.debug("Error closing pubsub: %s", exc)
+                logger.debug("Error closing pubsub: %s", exc, exc_info=True)
             self._pubsub = None
 
         try:
             await self.client.aclose()
         except Exception as exc:
-            logger.debug("Error closing Redis client: %s", exc)
+            logger.debug("Error closing Redis client: %s", exc, exc_info=True)
 
         try:
             await self._pool.aclose()
         except Exception as exc:
-            logger.debug("Error closing connection pool: %s", exc)
+            logger.debug("Error closing connection pool: %s", exc, exc_info=True)
 
         self._connected = False
         logger.info("Disconnected from Redis")
@@ -180,7 +180,7 @@ class RedisManager:
             )  # pyright: ignore[reportUnknownMemberType]
             return True
         except Exception as exc:
-            logger.debug("Failed to publish to Redis: %s", exc)
+            logger.debug("Failed to publish to Redis: %s", exc, exc_info=True)
             return False
 
     async def publish_json(self, channel: str, data: dict[str, Any]) -> bool:
@@ -197,7 +197,7 @@ class RedisManager:
             message = json.dumps(data)
             return await self.publish(channel, message)
         except Exception as exc:
-            logger.debug("Failed to serialize/publish JSON to Redis: %s", exc)
+            logger.debug("Failed to serialize/publish JSON to Redis: %s", exc, exc_info=True)
             return False
 
     async def subscribe(self, *channels: str) -> PubSub | None:
@@ -219,7 +219,7 @@ class RedisManager:
             await self._pubsub.subscribe(*channels)  # type: ignore
             return self._pubsub
         except Exception as exc:
-            logger.debug("Failed to subscribe to Redis channels: %s", exc)
+            logger.debug("Failed to subscribe to Redis channels: %s", exc, exc_info=True)
             return None
 
     # Key-Value Operations
@@ -242,7 +242,7 @@ class RedisManager:
             await self.client.set(key, value, ex=ex)
             return True
         except Exception as exc:
-            logger.debug("Failed to set Redis key: %s", exc)
+            logger.debug("Failed to set Redis key: %s", exc, exc_info=True)
             return False
 
     async def get(self, key: str) -> str | None:
@@ -260,7 +260,7 @@ class RedisManager:
         try:
             return await self.client.get(key)
         except Exception as exc:
-            logger.debug("Failed to get Redis key: %s", exc)
+            logger.debug("Failed to get Redis key: %s", exc, exc_info=True)
             return None
 
     async def delete(self, key: str) -> bool:
@@ -279,7 +279,7 @@ class RedisManager:
             await self.client.delete(key)
             return True
         except Exception as exc:
-            logger.debug("Failed to delete Redis key: %s", exc)
+            logger.debug("Failed to delete Redis key: %s", exc, exc_info=True)
             return False
 
     async def exists(self, key: str) -> bool:
@@ -297,7 +297,7 @@ class RedisManager:
         try:
             return bool(await self.client.exists(key))
         except Exception as exc:
-            logger.debug("Failed to check Redis key existence: %s", exc)
+            logger.debug("Failed to check Redis key existence: %s", exc, exc_info=True)
             return False
 
     async def expire(self, key: str, seconds: int) -> bool:
@@ -317,7 +317,7 @@ class RedisManager:
             await self.client.expire(key, seconds)
             return True
         except Exception as exc:
-            logger.debug("Failed to set Redis key expiration: %s", exc)
+            logger.debug("Failed to set Redis key expiration: %s", exc, exc_info=True)
             return False
 
     # High-level convenience methods
@@ -343,7 +343,7 @@ class RedisManager:
                 await pipeline.execute()
             return True
         except Exception as exc:
-            logger.debug("Failed to publish log event: %s", exc)
+            logger.debug("Failed to publish log event: %s", exc, exc_info=True)
             return False
 
     async def publish_hook(self, hook_data: dict[str, Any]) -> bool:

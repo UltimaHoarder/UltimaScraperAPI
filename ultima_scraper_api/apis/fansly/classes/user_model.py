@@ -13,6 +13,7 @@ from ultima_scraper_api.apis.fansly.classes import (
 )
 from ultima_scraper_api.apis.fansly.classes.extras import ErrorDetails
 from ultima_scraper_api.apis.fansly.classes.story_model import StoryModel
+from ultima_scraper_api.apis.fansly.fansly import FanslyAPI
 from ultima_scraper_api.apis.fansly.urls import APIRoutes
 from ultima_scraper_api.apis.pagination import ScrapeProgress, paginate
 from ultima_scraper_api.apis.user_streamliner import StreamlinedUser
@@ -52,7 +53,7 @@ def _media_url(media: dict[str, Any] | None) -> str | None:
     return None
 
 
-class UserModel(StreamlinedUser["FanslyAuthModel", "FanslyAPI"]):
+class UserModel(StreamlinedUser["FanslyAuthModel", FanslyAPI]):
     """A Fansly account (GET /account, /account/me)."""
 
     def __init__(self, option: dict[str, Any], authed: FanslyAuthModel) -> None:

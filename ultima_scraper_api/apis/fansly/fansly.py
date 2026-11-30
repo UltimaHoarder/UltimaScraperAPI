@@ -4,10 +4,10 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ultima_scraper_api.apis.api_streamliner import StreamlinedAPI
 from ultima_scraper_api.apis.fansly.classes.extras import AuthDetails
-from ultima_scraper_api.apis.fansly.urls import APIRoutes
 from ultima_scraper_api.apis.fansly.classes.message_model import MessageModel
 from ultima_scraper_api.apis.fansly.classes.post_model import PostModel
 from ultima_scraper_api.apis.fansly.classes.story_model import StoryModel
+from ultima_scraper_api.apis.fansly.urls import APIRoutes
 from ultima_scraper_api.config import UltimaScraperAPIConfig
 from ultima_scraper_api.managers.websocket_manager import WebSocketManager
 
@@ -18,12 +18,14 @@ if TYPE_CHECKING:
 class FanslyAPI(StreamlinedAPI):
     def __init__(
         self,
-        config: UltimaScraperAPIConfig = UltimaScraperAPIConfig(),
+        config: UltimaScraperAPIConfig | None = None,
         websocket_manager: WebSocketManager | None = None,
     ) -> None:
+        if config is None:
+            config = UltimaScraperAPIConfig()
         self.site_name: Literal["Fansly"] = "Fansly"
         StreamlinedAPI.__init__(self, self, config)
-        self.auths: dict[int, "FanslyAuthModel"] = {}
+        self.auths: dict[int, FanslyAuthModel] = {}
         self.api_routes = APIRoutes()
 
         # Store WebSocket manager (passed from UltimaScraperAPI)
@@ -57,8 +59,10 @@ class FanslyAPI(StreamlinedAPI):
             )
         ]
 
-    async def login(self, auth_json: dict[str, Any] = {}, guest: bool = False):
+    async def login(self, auth_json: dict[str, Any] | None = None, guest: bool = False):
         # An import signs in before it knows the account, so has no id yet.
+        if auth_json is None:
+            auth_json = {}
         authed = self.find_auth(auth_json["id"]) if auth_json.get("id") else None
         if not authed:
             temp_auth_details = self.create_auth_details(auth_json)
@@ -73,8 +77,10 @@ class FanslyAPI(StreamlinedAPI):
         return authed
 
     @asynccontextmanager
-    async def login_context(self, auth_json: dict[str, Any] = {}, guest: bool = False):
+    async def login_context(self, auth_json: dict[str, Any] | None = None, guest: bool = False):
         # An import signs in before it knows the account, so has no id yet.
+        if auth_json is None:
+            auth_json = {}
         authed = self.find_auth(auth_json["id"]) if auth_json.get("id") else None
         if not authed:
             temp_auth_details = self.create_auth_details(auth_json)
@@ -88,11 +94,11 @@ class FanslyAPI(StreamlinedAPI):
             yield authed
 
     async def remove_invalid_auths(self):
-        for _, auth in self.auths.copy().items():
+        for auth in self.auths.copy().values():
             if not auth.is_authed():
                 await self.remove_auth(auth)
 
-    def create_auth_details(self, auth_json: dict[str, Any] = {}) -> AuthDetails:
+    def create_auth_details(self, auth_json: dict[str, Any] | None = None) -> AuthDetails:
         """If you've got a auth.json file, you can load it into python and pass it through here.
 
         Args:
@@ -101,6 +107,8 @@ class FanslyAPI(StreamlinedAPI):
         Returns:
             auth_details: [auth_details object]
         """
+        if auth_json is None:
+            auth_json = {}
         return AuthDetails(**auth_json).upgrade_legacy(auth_json)
 
     def convert_api_type_to_key(
@@ -115,7 +123,7 @@ class FanslyAPI(StreamlinedAPI):
         elif isinstance(value, MessageModel):
             final_value = self.ContentTypeTransformer("Message")
         else:
-            raise Exception("api content type not found")
+            raise TypeError("api content type not found")
         if make_plural:
             final_value = final_value.plural()
         else:
@@ -135,7 +143,7 @@ class FanslyAPI(StreamlinedAPI):
                 case "Message":
                     final_value = "Messages"
                 case _:
-                    raise Exception("key not found")
+                    raise ValueError("key not found")
             if self.value[0].isupper():
                 final_value = final_value.capitalize()
             return final_value
@@ -149,7 +157,7 @@ class FanslyAPI(StreamlinedAPI):
                 case "Messages":
                     final_value = "Message"
                 case _:
-                    raise Exception("key not found")
+                    raise ValueError("key not found")
             if self.value[0].isupper():
                 final_value = final_value.capitalize()
             return final_value
@@ -162,8 +170,7 @@ class FanslyAPI(StreamlinedAPI):
             self.Posts: dict[int, PostModel] = {}
 
         def __iter__(self):
-            for attr, value in self.__dict__.items():
-                yield attr, value
+            yield from self.__dict__.items()
 
         def get_keys(self):
             return [item[0] for item in self]

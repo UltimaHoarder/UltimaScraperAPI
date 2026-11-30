@@ -9,8 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Optional
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ultima_scraper_api.managers.redis.connection import RedisManager
@@ -35,7 +35,7 @@ class WebSocketStorage:
         redis_manager: RedisManager,
         namespace: str = "websocket",
         dedup_ttl: int = 3600,  # 1 hour dedup window
-        storage_ttl: Optional[int] = 86400,  # 24 hours message retention
+        storage_ttl: int | None = 86400,  # 24 hours message retention
     ) -> None:
         """
         Initialize WebSocket storage.
@@ -83,7 +83,7 @@ class WebSocketStorage:
     async def store_message(
         self,
         message: dict[str, Any],
-        source_id: Optional[str] = None,
+        source_id: str | None = None,
     ) -> tuple[bool, str]:
         """
         Store a WebSocket message with deduplication.
@@ -119,7 +119,7 @@ class WebSocketStorage:
             enriched_message: dict[str, Any] = {
                 **message,
                 "id": message_id,
-                "stored_at": datetime.now(timezone.utc).isoformat(),
+                "stored_at": datetime.now(UTC).isoformat(),
                 "source_id": source_id,
             }
 
@@ -132,7 +132,7 @@ class WebSocketStorage:
             )
 
             # Add to index (sorted set by timestamp)
-            timestamp = message.get("timestamp", datetime.now(timezone.utc).timestamp())
+            timestamp = message.get("timestamp", datetime.now(UTC).timestamp())
             if self.redis.client:
                 await self.redis.client.zadd(self._index_key, {message_id: timestamp})
                 if self.storage_ttl:
@@ -144,11 +144,11 @@ class WebSocketStorage:
             logger.debug(f"Stored WebSocket message: {message_id}")
             return True, message_id
 
-        except Exception as e:
-            logger.error(f"Failed to store WebSocket message: {e}", exc_info=True)
+        except Exception:
+            logger.exception("Failed to store WebSocket message")
             return False, ""
 
-    async def get_message(self, message_id: str) -> Optional[dict[str, Any]]:
+    async def get_message(self, message_id: str) -> dict[str, Any] | None:
         """
         Retrieve a specific message by ID.
 
@@ -169,15 +169,15 @@ class WebSocketStorage:
                 return json.loads(data)
             return None
 
-        except Exception as e:
-            logger.error(f"Failed to retrieve message {message_id}: {e}")
+        except Exception:
+            logger.exception("Failed to retrieve message %s", message_id)
             return None
 
     async def get_recent_messages(
         self,
         count: int = 100,
-        min_timestamp: Optional[float] = None,
-        max_timestamp: Optional[float] = None,
+        min_timestamp: float | None = None,
+        max_timestamp: float | None = None,
     ) -> list[dict[str, Any]]:
         """
         Retrieve recent messages from the index.
@@ -215,14 +215,14 @@ class WebSocketStorage:
 
             return messages
 
-        except Exception as e:
-            logger.error(f"Failed to retrieve recent messages: {e}")
+        except Exception:
+            logger.exception("Failed to retrieve recent messages")
             return []
 
     async def get_message_count(
         self,
-        min_timestamp: Optional[float] = None,
-        max_timestamp: Optional[float] = None,
+        min_timestamp: float | None = None,
+        max_timestamp: float | None = None,
     ) -> int:
         """
         Get count of stored messages.
@@ -248,8 +248,8 @@ class WebSocketStorage:
             )
             return count
 
-        except Exception as e:
-            logger.error(f"Failed to count messages: {e}")
+        except Exception:
+            logger.exception("Failed to count messages")
             return 0
 
     async def clear_old_messages(self, before_timestamp: float) -> int:
@@ -291,11 +291,11 @@ class WebSocketStorage:
             logger.info(f"Cleared {removed} old WebSocket messages")
             return removed
 
-        except Exception as e:
-            logger.error(f"Failed to clear old messages: {e}")
+        except Exception:
+            logger.exception("Failed to clear old messages")
             return 0
 
-    async def subscribe_to_stream(self) -> Optional[Any]:
+    async def subscribe_to_stream(self) -> Any | None:
         """
         Subscribe to the WebSocket message stream.
 

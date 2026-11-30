@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from typing import Any, Generic, TypeVar
+from typing import Any
 
 from ultima_scraper_api.managers.session_manager import AuthedSession
 
@@ -44,12 +44,7 @@ class Cache:
         return self.data["users"][user_id]
 
 
-T = TypeVar("T")
-TAPI = TypeVar("TAPI")
-TAuthDetails = TypeVar("TAuthDetails")
-
-
-class StreamlinedAuth(Generic[T, TAPI, TAuthDetails]):
+class StreamlinedAuth[T, TAPI, TAuthDetails]:
     def __init__(self, authenticator: T) -> None:
         self.authenticator = authenticator
         self.auth_session: AuthedSession = authenticator.auth_session  # type:ignore

@@ -24,7 +24,7 @@ from __future__ import annotations
 import html
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -59,7 +59,7 @@ def parse_time(value: Any) -> datetime | None:
         return None
     if number > 1e12:
         number /= 1000
-    return datetime.fromtimestamp(number, tz=timezone.utc)
+    return datetime.fromtimestamp(number, tz=UTC)
 
 
 def price_of(value: Any) -> float:

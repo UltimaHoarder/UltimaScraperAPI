@@ -1,9 +1,9 @@
 from typing import Any
 
 
-class Embed(object):
+class Embed:
     def __init__(self):
-        class image_(object):
+        class image_:
             def __init__(self):
                 self.url = ""
 
@@ -19,6 +19,6 @@ class Embed(object):
         self.fields.append(field)
 
 
-class Discord(object):
+class Discord:
     def __init__(self):
         self.embeds: list[Embed] = []

@@ -6,8 +6,9 @@ import functools
 import inspect
 import logging
 import time
-from datetime import datetime, timezone
-from typing import Any, Callable, Optional, TypeVar
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from ultima_scraper_api.managers.redis.connection import RedisManager, get_redis
 
@@ -32,11 +33,11 @@ async def _hooks_watched() -> bool:
     try:
         _watched["value"] = bool(await redis_conn.client.exists(API_HOOK_WATCHERS_KEY))
     except Exception:
+        logger.debug("Hook watcher lookup failed", exc_info=True)
         _watched["value"] = False
     return bool(_watched["value"])
 
 # Type variable for decorated functions
-F = TypeVar("F", bound=Callable[..., Any])
 
 
 def _serialize_value(value: Any) -> Any:
@@ -69,7 +70,7 @@ def _get_hook_metadata(
     kwargs: dict[str, Any],
     event_type: str,
     result: Any = None,
-    error: Optional[Exception] = None,
+    error: Exception | None = None,
     *,
     parameter_names: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
@@ -108,7 +109,7 @@ def _get_hook_metadata(
         "event_type": event_type,
         "function": func.__name__,
         "module": func.__module__,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "arguments": func_args,
     }
 
@@ -121,7 +122,7 @@ def _get_hook_metadata(
         elif hasattr(result, "__len__"):
             try:
                 metadata["result_count"] = len(result)
-            except:
+            except TypeError:
                 pass
 
     if event_type == "error" and error is not None:
@@ -148,11 +149,11 @@ async def _publish_hook_event(metadata: dict[str, Any]) -> None:
     try:
         await redis_conn.publish_hook(metadata)
 
-    except Exception as exc:
-        logger.error("Failed to publish hook event: %s", exc, exc_info=True)
+    except Exception:
+        logger.exception("Failed to publish hook event")
 
 
-def with_hooks(func: F) -> F:
+def with_hooks[F: Callable[..., Any]](func: F) -> F:
     """Decorator to add hooks around function execution.
 
     Publishes events to Redis channel defined in RedisManager.HOOKS_CHANNEL with metadata:
@@ -261,7 +262,7 @@ async def publish_custom_event(event_data: dict[str, Any]) -> None:
     """
     # Add timestamp if not present
     if "timestamp" not in event_data:
-        event_data["timestamp"] = datetime.now(timezone.utc).isoformat()
+        event_data["timestamp"] = datetime.now(UTC).isoformat()
 
     await _publish_hook_event(event_data)
 

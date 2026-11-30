@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
+from datetime import UTC
 from itertools import chain
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,6 +15,7 @@ from ultima_scraper_api.apis.onlyfans import (
     SubscriptionTypeEnum,
 )
 from ultima_scraper_api.apis.onlyfans.classes.chat_model import ChatModel
+from ultima_scraper_api.apis.onlyfans.classes.extras import AuthDetails
 from ultima_scraper_api.apis.onlyfans.classes.mass_message_model import (
     MassMessageStatModel,
 )
@@ -31,15 +33,14 @@ from ultima_scraper_api.apis.onlyfans.classes.user_model import (
     recursion,
 )
 from ultima_scraper_api.apis.onlyfans.classes.vault import VaultListModel
+from ultima_scraper_api.apis.onlyfans.onlyfans import OnlyFansAPI
 from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
 from ultima_scraper_api.managers.redis import with_hooks
 from ultima_scraper_api.managers.session_manager import consume_response_json
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.onlyfans.authenticator import OnlyFansAuthenticator
-    from ultima_scraper_api.apis.onlyfans.classes.extras import AuthDetails
     from ultima_scraper_api.apis.onlyfans.classes.only_drm import OnlyDRM
-    from ultima_scraper_api.apis.onlyfans.onlyfans import OnlyFansAPI
 
 
 class UserLookupError(RuntimeError):
@@ -137,7 +138,7 @@ class SettingsModel(BaseModel):
 
 
 class OnlyFansAuthModel(
-    StreamlinedAuth["OnlyFansAuthenticator", "OnlyFansAPI", "AuthDetails"]
+    StreamlinedAuth["OnlyFansAuthenticator", OnlyFansAPI, AuthDetails]
 ):
     def __init__(
         self,
@@ -223,8 +224,8 @@ class OnlyFansAuthModel(
             from ultima_scraper_api.apis.onlyfans.classes.only_drm import OnlyDRM
 
             self.drm = OnlyDRM(client_id_path, private_key_path, self)
-        except Exception as e:
-            logger.error(f"Failed to initialize DRM module: {e}", exc_info=True)
+        except Exception:
+            logger.exception("Failed to initialize DRM module")
             self.drm = None
 
     def _create_websocket_connection(self):
@@ -417,10 +418,7 @@ class OnlyFansAuthModel(
         return bl_ids
 
     async def match_identifiers(self, identifiers: list[int | str]):
-        if self.id in identifiers or self.username in identifiers:
-            return True
-        else:
-            return False
+        return bool(self.id in identifiers or self.username in identifiers)
 
     @with_hooks
     async def get_user(
@@ -531,7 +529,7 @@ class OnlyFansAuthModel(
         """
         import os
         from contextlib import aclosing
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from ultima_scraper_api.helpers.concurrency import map_unordered
         from ultima_scraper_api.managers.redis import get_redis
@@ -583,7 +581,7 @@ class OnlyFansAuthModel(
                         "total": processed if event_type == "finished" else total,
                         "current": processed,
                         "current_username": username,
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "timestamp": datetime.now(UTC).isoformat(),
                     }
                 )
 
@@ -647,16 +645,17 @@ class OnlyFansAuthModel(
     @with_hooks
     async def get_subscriptions(
         self,
-        identifiers: list[int | str] = [],
+        identifiers: list[int | str] | None = None,
         limit: int | None = None,
         sub_type: SubscriptionType = SubscriptionTypeEnum.ALL,
         filter_by: str = "",
         job_id: str | None = None,
     ):
         """Compatibility collector; archive workers use iter_subscriptions."""
-        import os
         from contextlib import aclosing
 
+        if identifiers is None:
+            identifiers = []
         if not self.cache.subscriptions.is_released():
             return self.subscriptions
         async with aclosing(
@@ -816,7 +815,6 @@ class OnlyFansAuthModel(
         cache: bool = False,
     ):
         """Yield paid posts/messages without retaining the feed or its authors."""
-        import os
         from contextlib import aclosing
 
         from ultima_scraper_api.apis.onlyfans.classes.user_model import iter_items
@@ -876,7 +874,6 @@ class OnlyFansAuthModel(
         offset: int = 0,
     ):
         """Compatibility collector; workers consume iter_paid_content directly."""
-        import os
         from contextlib import aclosing
 
         if not self.cache.paid_content.is_released():
@@ -949,7 +946,7 @@ class OnlyFansAuthModel(
             if auth_issues:
                 auth_issues_data = auth_issues["data"]
                 reverification = (
-                    True if auth_issues_data["source"] == "av_reverification" else False
+                    auth_issues_data["source"] == "av_reverification"
                 )
             if user.age_verification_required or reverification:
                 return True

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ultima_scraper_api.apis.darkfans import parse_time, price_of
@@ -41,7 +41,7 @@ class SubscriptionModel(BaseSubscriptionModel):
             return True
         if self.status:
             return self.status == "valid"
-        return bool(self.expired_at and self.expired_at > datetime.now(timezone.utc))
+        return bool(self.expired_at and self.expired_at > datetime.now(UTC))
 
     def get_price(self) -> float:
         return self.subscribed_price if self.kind == "subscribed" else 0.0

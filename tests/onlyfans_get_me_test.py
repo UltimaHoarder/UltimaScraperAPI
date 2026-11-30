@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+
 from ultima_scraper_api.apis.onlyfans.classes.auth_model import OnlyFansAuthModel
 
 

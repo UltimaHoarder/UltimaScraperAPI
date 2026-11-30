@@ -1,7 +1,7 @@
 import math
 from collections.abc import Iterator
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Literal
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlunparse
 
 from ultima_scraper_api.apis.onlyfans import SubscriptionType, SubscriptionTypeEnum
@@ -197,7 +197,7 @@ class APIRoutes:
     def list_comments(
         self,
         content_type: str,
-        content_id: Optional[int | str],
+        content_id: int | str | None,
         global_limit: int = 10,
         global_offset: int = 0,
         sort_order: Literal["asc", "desc"] = "desc",

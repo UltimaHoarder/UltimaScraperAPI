@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ultima_scraper_api.apis.loyalfans import parse_time
@@ -42,7 +42,7 @@ class SubscriptionModel(BaseSubscriptionModel):
         if self.kind != "subscribed":
             return True
         if self.expired_at is not None:
-            return self.expired_at > datetime.now(timezone.utc)
+            return self.expired_at > datetime.now(UTC)
         return bool(self.status.get("is_subscribed_to"))
 
     def get_price(self) -> float:

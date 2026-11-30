@@ -32,10 +32,7 @@ class SubscriptionModel(BaseSubscriptionModel):
 
     def is_active(self):
         time_now = datetime.now().astimezone()
-        if self.subscribed_by_expire_date >= time_now:
-            return True
-        else:
-            return False
+        return self.subscribed_by_expire_date >= time_now
 
     def get_authed(self):
         return self.subscriber

@@ -18,7 +18,7 @@ import base64
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -37,14 +37,14 @@ class CloudFrontPolicy:
         """Check if the URL has expired."""
         if self.expires_at is None:
             return False  # Unknown = assume valid
-        return self.expires_at < datetime.now(timezone.utc)
+        return self.expires_at < datetime.now(UTC)
 
     @property
     def time_until_expiry(self) -> float | None:
         """Seconds until expiration (negative if expired)."""
         if self.expires_at is None:
             return None
-        return (self.expires_at - datetime.now(timezone.utc)).total_seconds()
+        return (self.expires_at - datetime.now(UTC)).total_seconds()
 
     @property
     def is_ip_locked(self) -> bool:
@@ -75,7 +75,7 @@ class UrlDiagnostics:
         if self.policy.is_expired:
             expiry = self.policy.expires_at
             if expiry:
-                ago = datetime.now(timezone.utc) - expiry
+                ago = datetime.now(UTC) - expiry
                 if ago.days > 0:
                     issues.append(
                         f"URL expired {ago.days} day(s) ago at {expiry.isoformat()}"
@@ -168,7 +168,7 @@ def decode_cloudfront_policy(policy_b64: str) -> CloudFrontPolicy:
         date_less_than = condition.get("DateLessThan", {})
         epoch_time = date_less_than.get("AWS:EpochTime")
         if epoch_time:
-            result.expires_at = datetime.fromtimestamp(epoch_time, tz=timezone.utc)
+            result.expires_at = datetime.fromtimestamp(epoch_time, tz=UTC)
 
         # IP restriction
         ip_address = condition.get("IpAddress", {})
@@ -212,7 +212,8 @@ def diagnose_url(url: str) -> UrlDiagnostics:
             policy_b64 = query_params["Policy"][0]
             result.policy = decode_cloudfront_policy(policy_b64)
 
-    except Exception as e:
+    except (ValueError, LookupError, TypeError, AttributeError) as e:
+        # Malformed URL, bad base64/JSON policy, or an unexpected policy shape.
         result.error = str(e)
 
     return result

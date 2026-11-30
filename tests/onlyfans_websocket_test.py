@@ -7,7 +7,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ultima_scraper_api.apis.onlyfans.classes.extras import AuthDetails
-from ultima_scraper_api.apis.onlyfans.classes.websocket import websocket as websocket_module
+from ultima_scraper_api.apis.onlyfans.classes.websocket import (
+    websocket as websocket_module,
+)
 from ultima_scraper_api.apis.onlyfans.classes.websocket.websocket import (
     OnlyFansWebSocket,
 )
@@ -45,8 +47,8 @@ async def test_connect_uses_type_only_auth_without_runtime_name_error(
         additional_headers=[
             (
                 "Cookie",
-                "auth_id=1; sess=session; auth_hash=; auth_uniq_1=; "
-                "auth_uid_1=; aws-waf-token=;",
+                ("auth_id=1; sess=session; auth_hash=; auth_uniq_1=; "
+                "auth_uid_1=; aws-waf-token=;"),
             )
         ],
         compression="deflate",

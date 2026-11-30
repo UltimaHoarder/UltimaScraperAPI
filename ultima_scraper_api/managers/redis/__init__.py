@@ -31,22 +31,22 @@ from .websocket_storage import (
 )
 
 __all__ = [
+    "AsyncRedisLogHandler",
+    # Logging
+    "RedisLogHandler",
     # Connection management
     "RedisManager",
+    # WebSocket storage
+    "WebSocketStorage",
     "attach_redis",
+    "create_websocket_storage",
     "detach_redis",
     "get_redis",
     "initialize_redis",
+    "publish_custom_event",
+    "setup_redis_logging",
     "shutdown_redis",
     # Hooks/instrumentation
     "with_hooks",
     "with_hooks_class",
-    "publish_custom_event",
-    # Logging
-    "RedisLogHandler",
-    "AsyncRedisLogHandler",
-    "setup_redis_logging",
-    # WebSocket storage
-    "WebSocketStorage",
-    "create_websocket_storage",
 ]

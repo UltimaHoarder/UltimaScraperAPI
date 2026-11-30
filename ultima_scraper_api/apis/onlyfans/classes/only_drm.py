@@ -10,8 +10,8 @@ Compatible with Python 3.14+
 """
 
 import asyncio
-import logging
 import io
+import logging
 import os
 import platform
 import re
@@ -19,7 +19,7 @@ import shutil
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import urlparse
 
 import ffmpeg  # type: ignore
@@ -72,7 +72,7 @@ def _resource_limit(name: str, value: int | None, fallback: int) -> int:
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return fallback
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
-        raise ValueError(f"{name} must be a positive integer")
+        raise TypeError(f"{name} must be a positive integer")
     try:
         parsed = int(raw)
     except ValueError as exc:
@@ -216,8 +216,8 @@ class MediaFormatter:
             return True
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
-            logger.error("Error merging %s: %s", output_filepath.name, exc)
+        except Exception:
+            logger.exception("Error merging %s", output_filepath.name)
             return False
         finally:
             # run_process/run_blocking finish their owned work before this runs.
@@ -255,6 +255,9 @@ class MediaFormatter:
                         raise
                     continue
                 except Exception as exc:
+                    logger.debug(
+                        "Merge of %s failed", request.output_filepath.name, exc_info=True
+                    )
                     if not request.future.done():
                         request.future.set_exception(exc)
                     continue
@@ -398,7 +401,7 @@ class DRMMedia:
             tracks = [tracks]
         for video_tracks in tracks:
             mime_type = video_tracks.get("@mimeType", "")
-            if mime_type.startswith("video/") or mime_type.startswith("audio/"):
+            if mime_type.startswith(("video/", "audio/")):
                 content_protection = video_tracks.get("ContentProtection", [])
                 if isinstance(content_protection, dict):
                     content_protection = [content_protection]
@@ -939,10 +942,10 @@ class OnlyDRM:
 
         logger.info("OnlyDRM shutdown complete")
 
-    async def __aenter__(self) -> "OnlyDRM":
+    async def __aenter__(self) -> Self:
         """Context manager entry."""
         return self
 
-    async def __aexit__(self, *args: Any) -> None:
+    async def __aexit__(self, *args: object) -> None:
         """Context manager exit with automatic cleanup."""
         await self.shutdown()

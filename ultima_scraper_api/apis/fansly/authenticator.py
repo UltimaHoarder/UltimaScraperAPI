@@ -26,11 +26,12 @@ class FanslyAuthenticator:
     def __init__(
         self,
         api: "FanslyAPI",
-        auth_details: AuthDetails = AuthDetails(),
+        auth_details: AuthDetails | None = None,
         guest: bool = False,
     ) -> None:
         self.api = api
-        self.auth_details = auth_details
+        # A fresh AuthDetails per authenticator: the auth model mutates it.
+        self.auth_details = auth_details if auth_details is not None else AuthDetails()
         self.auth_session = AuthedSession(self, api.session_manager)
         if self.auth_details.proxy_url:
             try:
@@ -40,7 +41,8 @@ class FanslyAuthenticator:
                 self.auth_session.active_session = (
                     self.auth_session.create_client_session(False, proxy_info)
                 )
-            except Exception:
+            except ValueError:
+                # An unparsable proxy URL leaves the default session in place.
                 pass
         self.auth_attempt = 0
         self.max_attempts = 10
@@ -54,7 +56,7 @@ class FanslyAuthenticator:
     async def __aenter__(self):
         return await self.login(self.guest)
 
-    async def __aexit__(self, *args: Any) -> None:
+    async def __aexit__(self, *args: object) -> None:
         await self.close()
 
     async def close(self):
@@ -123,7 +125,7 @@ class FanslyAuthenticator:
         return self.device_id
 
     def maxed_out_auth_attempts(self):
-        return True if self.auth_attempt >= self.max_attempts else False
+        return self.auth_attempt >= self.max_attempts
 
     def is_authed(self):
         return self.auth_details.active

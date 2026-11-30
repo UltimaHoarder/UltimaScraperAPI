@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Union
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import ultima_scraper_api.apis.fansly.classes as fansly_classes
     import ultima_scraper_api.apis.loyalfans.classes as loyalfans_classes
     import ultima_scraper_api.apis.onlyfans.classes as onlyfans_classes
 
-    SiteModel = Union[
-        "onlyfans_classes.user_model.UserModel",
-        "fansly_classes.user_model.UserModel",
-        "loyalfans_classes.user_model.UserModel",
-    ]
+    type SiteModel = (
+        onlyfans_classes.user_model.UserModel
+        | fansly_classes.user_model.UserModel
+        | loyalfans_classes.user_model.UserModel
+    )
 
 
 class UnifiedUserModel:

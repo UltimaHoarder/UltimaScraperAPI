@@ -26,7 +26,7 @@ KEYS = {VIDEO_KID: "0f0e0d0c0b0a09080706050403020100", AUDIO_KID: "11" * 16}
 HOST = "https://media.fastevo.test"
 VIDEO_ID = "65f0c0ffee00000000000001"
 
-MANIFEST = f"""<?xml version="1.0"?>
+MANIFEST = """<?xml version="1.0"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:cenc="urn:mpeg:cenc:2013">
   <Period>
     <AdaptationSet contentType="video" mimeType="video/mp4">

@@ -5,7 +5,8 @@ from argparse import Namespace
 from multiprocessing import cpu_count
 from multiprocessing.dummy import Pool as ThreadPool
 from multiprocessing.pool import Pool
-from typing import TYPE_CHECKING, Any, Optional, cast
+from types import TracebackType
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse
 
 from mergedeep.mergedeep import Strategy, merge  # type: ignore
@@ -28,19 +29,23 @@ class CustomPool:
         self.pool: Pool = ThreadPool(max_threads)
         return self.pool
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         if self.pool:
             self.pool.close()
-        pass
 
 
-def multiprocessing(max_threads: Optional[int] = None):
+def multiprocessing(max_threads: int | None = None):
     max_threads = calculate_max_threads(max_threads)
     pool: Pool = ThreadPool(max_threads)
     return pool
 
 
-def calculate_max_threads(max_threads: Optional[int] = None):
+def calculate_max_threads(max_threads: int | None = None):
     if not max_threads:
         max_threads = -1
     max_threads2 = cpu_count()
@@ -59,7 +64,7 @@ def calculate_the_unpredictable(
         final_calc = temp_offset
         parsed_link = urlparse(link)
         q = parsed_link.query.split("&")
-        offset_string = [x for x in q if "offset" in x][0]
+        offset_string = next(x for x in q if "offset" in x)
         new_link = link.replace(offset_string, f"offset={final_calc}")
         final_links.append(new_link)
     final_links = list(reversed(list(reversed(final_links))[:multiplier]))
@@ -75,12 +80,11 @@ def parse_config_inputs(custom_input: Any) -> list[str]:
 async def handle_error_details(
     item: error_types | dict[str, Any] | list[dict[str, Any]] | list[error_types],
     remove_errors_status: bool = False,
-    api_type: Optional[auth_types] = None,
+    api_type: auth_types | None = None,
 ):
     results = []
-    if isinstance(item, list):
-        if remove_errors_status and api_type:
-            results = await remove_errors(item)
+    if isinstance(item, list) and remove_errors_status and api_type:
+        results = await remove_errors(item)
     return results
 
 

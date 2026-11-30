@@ -7,10 +7,12 @@ from typing import TYPE_CHECKING, Any
 from ultima_scraper_api.apis.auth_streamliner import StreamlinedAuth
 from ultima_scraper_api.apis.fansly import SubscriptionType
 from ultima_scraper_api.apis.fansly.classes.chat_model import ChatModel
+from ultima_scraper_api.apis.fansly.classes.extras import AuthDetails
 from ultima_scraper_api.apis.fansly.classes.message_model import MessageModel
 from ultima_scraper_api.apis.fansly.classes.post_model import PostModel
 from ultima_scraper_api.apis.fansly.classes.subscription_model import SubscriptionModel
 from ultima_scraper_api.apis.fansly.classes.user_model import UserModel
+from ultima_scraper_api.apis.fansly.fansly import FanslyAPI
 from ultima_scraper_api.apis.fansly.urls import APIRoutes
 from ultima_scraper_api.apis.pagination import paginate
 
@@ -30,7 +32,7 @@ def _response(result: dict[str, Any]) -> Any:
 
 
 class FanslyAuthModel(
-    StreamlinedAuth["FanslyAuthenticator", "FanslyAPI", "AuthDetails"]
+    StreamlinedAuth["FanslyAuthenticator", FanslyAPI, AuthDetails]
 ):
     def __init__(
         self,

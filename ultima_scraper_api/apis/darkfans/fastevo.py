@@ -25,8 +25,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import re
 import logging
+import re
 import secrets
 import shutil
 import struct
@@ -111,7 +111,7 @@ class PlayerKeys:
 _JS_KEY = re.compile(
     r"""['"](-----BEGIN(?:\\x20| )(PUBLIC|PRIVATE)(?:\\x20| )KEY-----.*?"""
     r"""-----END(?:\\x20| )\2(?:\\x20| )KEY-----)['"]""",
-    re.S,
+    re.DOTALL,
 )
 _JS_VERSION = re.compile(r"(?:\\x22|\")version(?:\\x22|\"):(?:\\x22|\")(\d+\.\d+\.\d+)")
 _PLAYER_SCRIPT = re.compile(r"""src=["']?([^"' >]*player\.[0-9a-f]+\.js)""")
@@ -303,7 +303,7 @@ class ClearKeySession:
                 server_ms = float(server_timestamp)
             elif isinstance(server_timestamp, str) and server_timestamp.strip():
                 server_ms = (
-                    datetime.fromisoformat(server_timestamp.strip().replace("Z", "+00:00")).timestamp()
+                    datetime.fromisoformat(server_timestamp.strip()).timestamp()
                     * 1000
                 )
             else:

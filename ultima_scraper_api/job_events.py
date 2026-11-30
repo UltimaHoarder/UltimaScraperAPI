@@ -9,9 +9,10 @@ its workers can share a single source of truth.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
@@ -243,7 +244,7 @@ class BaseJobEvent(BaseModel):
 
     event: str
     timestamp: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         description="UTC timestamp when event was created",
     )
     job_id: str = Field(description="Job identifier this event belongs to")
@@ -253,7 +254,9 @@ class BaseJobEvent(BaseModel):
 
     class Config:
         frozen = True
-        json_encoders = {datetime: lambda v: v.isoformat()}
+        json_encoders: ClassVar[dict[type, Callable[[Any], str]]] = {
+            datetime: lambda v: v.isoformat()
+        }
 
 
 class TaskProgressEvent(BaseJobEvent):
@@ -567,10 +570,10 @@ __all__ = [
     "BaseJobEvent",
     "DownloadFailureReason",
     "DownloadResultItem",
-    "JobProgressEvent",
-    "JobSystemEvent",
     "JSONScalar",
     "JSONValue",
+    "JobProgressEvent",
+    "JobSystemEvent",
     "LogMessageEvent",
     "MediaStatusEvent",
     "OperationProgressEvent",

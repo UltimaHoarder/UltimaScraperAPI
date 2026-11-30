@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -16,13 +17,15 @@ from ultima_scraper_api.apis.onlyfans.classes.mass_message_model import MassMess
 from ultima_scraper_api.apis.onlyfans.classes.message_model import MessageModel
 from ultima_scraper_api.apis.onlyfans.classes.post_model import PostModel
 from ultima_scraper_api.apis.onlyfans.classes.story_model import StoryModel
-from ultima_scraper_api.apis.onlyfans.classes.user_model import UserModel
 from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
 from ultima_scraper_api.config import UltimaScraperAPIConfig
 from ultima_scraper_api.managers.websocket_manager import WebSocketManager
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.onlyfans.classes.auth_model import OnlyFansAuthModel
+    from ultima_scraper_api.apis.onlyfans.classes.user_model import UserModel
+
+logger = logging.getLogger(__name__)
 
 
 class DynamicRulesModel:
@@ -48,12 +51,14 @@ class DynamicRulesModel:
 class OnlyFansAPI(StreamlinedAPI):
     def __init__(
         self,
-        config: UltimaScraperAPIConfig = UltimaScraperAPIConfig(),
+        config: UltimaScraperAPIConfig | None = None,
         websocket_manager: WebSocketManager | None = None,
     ) -> None:
+        if config is None:
+            config = UltimaScraperAPIConfig()
         self.site_name: Literal["OnlyFans"] = "OnlyFans"
         site_settings = config.site_apis.get_settings(self.site_name)
-        dynamic_rules_url = getattr(site_settings, "dynamic_rules_url")
+        dynamic_rules_url = site_settings.dynamic_rules_url
         while True:
             try:
                 dynamic_rules = httpx.get(dynamic_rules_url, timeout=300).json()
@@ -62,7 +67,7 @@ class OnlyFansAPI(StreamlinedAPI):
             except httpx.RequestError:
                 continue
         StreamlinedAPI.__init__(self, self, config)
-        self.auths: dict[int, "OnlyFansAuthModel"] = {}
+        self.auths: dict[int, OnlyFansAuthModel] = {}
         self.api_routes = APIRoutes()
 
         # Store WebSocket manager (passed from UltimaScraperAPI)
@@ -102,10 +107,7 @@ class OnlyFansAPI(StreamlinedAPI):
 
         except Exception as e:
             # Don't crash if Redis initialization fails
-            import logging
-
-            logger = logging.getLogger(__name__)
-            logger.warning(f"Failed to initialize Redis: {e}")
+            logger.warning(f"Failed to initialize Redis: {e}", exc_info=True)
 
     def find_auth(self, identifier: int):
         return self.auths.get(identifier)
@@ -141,7 +143,7 @@ class OnlyFansAPI(StreamlinedAPI):
 
     async def login(
         self,
-        auth_json: dict[str, Any] = {},
+        auth_json: dict[str, Any] | None = None,
         curl_string: str | None = None,
         guest: bool = False,
         ignore_auth_errors: bool = False,
@@ -151,6 +153,8 @@ class OnlyFansAPI(StreamlinedAPI):
             extract_auth_details_from_curl,
         )
 
+        if auth_json is None:
+            auth_json = {}
         authed = None
         if auth_json:
             authed = self.find_auth(auth_json["id"])
@@ -199,7 +203,7 @@ class OnlyFansAPI(StreamlinedAPI):
     @asynccontextmanager
     async def login_context(
         self,
-        auth_json: dict[str, Any] = {},
+        auth_json: dict[str, Any] | None = None,
         curl_string: str | None = None,
         guest: bool = False,
         ignore_auth_errors: bool = False,
@@ -208,6 +212,8 @@ class OnlyFansAPI(StreamlinedAPI):
             extract_auth_details_from_curl,
         )
 
+        if auth_json is None:
+            auth_json = {}
         authed = None
         if auth_json:
             authed = self.find_auth(auth_json["id"])
@@ -221,6 +227,8 @@ class OnlyFansAPI(StreamlinedAPI):
                 try:
                     temp_authed = await authenticator.login(guest)
                 except Exception:
+                    # ignore_auth_errors: a failed login falls through as unauthed.
+                    logger.debug("Ignored login failure", exc_info=True)
                     temp_authed = None
                 if temp_authed and temp_authed.is_authed():
                     authed = temp_authed
@@ -248,7 +256,7 @@ class OnlyFansAPI(StreamlinedAPI):
             yield authed
 
     async def remove_invalid_auths(self):
-        for _, auth in self.auths.copy().items():
+        for auth in self.auths.copy().values():
             if not auth.is_authed():
                 await self.remove_auth(auth)
 
@@ -259,7 +267,7 @@ class OnlyFansAPI(StreamlinedAPI):
             return_exceptions=True,
         )
 
-    def create_auth_details(self, auth_json: dict[str, Any] = {}):
+    def create_auth_details(self, auth_json: dict[str, Any] | None = None):
         """If you've got a auth.json file, you can load it into python and pass it through here.
 
         Args:
@@ -268,6 +276,8 @@ class OnlyFansAPI(StreamlinedAPI):
         Returns:
             auth_details: [auth_details object]
         """
+        if auth_json is None:
+            auth_json = {}
         return AuthDetails(**auth_json).upgrade_legacy(auth_json)
 
     def convert_api_type_to_key(
@@ -284,7 +294,7 @@ class OnlyFansAPI(StreamlinedAPI):
         elif isinstance(value, MassMessageModel):
             final_value = ContentTypeTransformer("MassMessage")
         else:
-            raise Exception("api content type not found")
+            raise TypeError("api content type not found")
         if make_plural:
             final_value = final_value.plural()
         else:
@@ -301,8 +311,7 @@ class OnlyFansAPI(StreamlinedAPI):
             self.Posts: dict[int, PostModel] = {}
 
         def __iter__(self):
-            for attr, value in self.__dict__.items():
-                yield attr, value
+            yield from self.__dict__.items()
 
         def get_keys(self):
             return [item[0] for item in self]

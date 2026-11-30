@@ -12,7 +12,9 @@ import pytest
 from ultima_scraper_api import SITE_APIS, SUPPORTED_SITES, get_site_title, select_api
 from ultima_scraper_api.apis import site_contract as contract
 from ultima_scraper_api.apis.darkfans.classes.auth_model import DarkFansAuthModel
-from ultima_scraper_api.apis.darkfans.classes.user_model import UserModel as DarkFansUser
+from ultima_scraper_api.apis.darkfans.classes.user_model import (
+    UserModel as DarkFansUser,
+)
 from ultima_scraper_api.apis.fansly.classes.auth_model import FanslyAuthModel
 from ultima_scraper_api.apis.fansly.classes.message_model import (
     MessageModel as FanslyMessage,

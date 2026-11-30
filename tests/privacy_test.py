@@ -10,13 +10,12 @@ from Crypto.Cipher import AES
 
 import ultima_scraper_api.managers.redis as redis_module
 from ultima_scraper_api.apis import site_contract as contract
-from ultima_scraper_api.apis.privacy import parse_duration, parse_price
+from ultima_scraper_api.apis.privacy import hls, parse_duration, parse_price
 from ultima_scraper_api.apis.privacy.authenticator import token_claims
 from ultima_scraper_api.apis.privacy.classes.auth_model import PrivacyAuthModel
 from ultima_scraper_api.apis.privacy.classes.message_model import MessageModel
 from ultima_scraper_api.apis.privacy.classes.post_model import PostModel
 from ultima_scraper_api.apis.privacy.classes.user_model import UserModel, normalize_user
-from ultima_scraper_api.apis.privacy import hls
 from ultima_scraper_api.apis.privacy.hls import (
     HlsError,
     decrypt_segment,

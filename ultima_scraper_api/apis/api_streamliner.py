@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import platform
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING
 
 import ultima_scraper_api
 from ultima_scraper_api.apis import api_helper
@@ -61,9 +61,6 @@ class Packages:
                 self.CreateAuth = DarkFansAuthModel
             case _:
                 raise ValueError("Site Doesn't Exist")
-
-
-T = TypeVar("T")
 
 
 class StreamlinedAPI:

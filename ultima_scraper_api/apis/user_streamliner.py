@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING
 
 from ultima_scraper_api.managers.job_manager.jobs.custom_job import CustomJob
 from ultima_scraper_api.managers.session_manager import AuthedSession, SessionManager
@@ -60,11 +60,7 @@ class Cache:
         self.messages.deactivate()
 
 
-T = TypeVar("T")
-TAPI = TypeVar("TAPI")
-
-
-class StreamlinedUser(Generic[T, TAPI]):
+class StreamlinedUser[T, TAPI]:
     def __init__(self, authed: T) -> None:
         self.username: str
         self.__authed = authed

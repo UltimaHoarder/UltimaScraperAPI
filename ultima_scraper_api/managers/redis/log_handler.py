@@ -9,7 +9,7 @@ import os
 import threading
 import traceback
 from collections import deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from ultima_scraper_api.managers.redis.connection import RedisManager, get_redis
@@ -20,7 +20,7 @@ def _positive_budget(name: str, value: int | None, default: int | None) -> int |
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return default
     if isinstance(raw, bool):
-        raise ValueError(f"{name} must be a positive integer")
+        raise TypeError(f"{name} must be a positive integer")
     try:
         parsed = int(raw)
     except (TypeError, ValueError) as exc:
@@ -89,7 +89,7 @@ class RedisLogHandler(logging.Handler):
                 "logger": record.name,
                 "process": self.process_name,
                 "message": self.format(record),
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "module": record.module,
                 "function": record.funcName,
                 "line": record.lineno,
@@ -158,6 +158,8 @@ class RedisLogHandler(logging.Handler):
                         return
                     payload = self._queue.popleft()
                 published = False
+                # publish_log_payload reports failure as False rather than
+                # raising, so only cancellation can leave this block early.
                 try:
                     if self._redis is None:
                         self._redis = get_redis()
@@ -165,8 +167,6 @@ class RedisLogHandler(logging.Handler):
                         published = await self._redis.publish_log_payload(
                             payload, channel=self.channel
                         )
-                except Exception:
-                    pass
                 finally:
                     with self._state_lock:
                         self._pending_entries -= 1

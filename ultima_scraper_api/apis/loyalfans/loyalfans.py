@@ -21,13 +21,13 @@ def extract_auth_details_from_curl(credentials: str) -> AuthDetails:
     windows_curl = credentials.replace("^", "")
 
     # Try -H "cookie: ..." first, fallback to -b "..." formats for cookies (both *nix and windows-style)
-    cookie_match = re.search(r'-H\s*"cookie:\s*([^\"]+)"', windows_curl, re.I)
+    cookie_match = re.search(r'-H\s*"cookie:\s*([^\"]+)"', windows_curl, re.IGNORECASE)
     if not cookie_match:
-        cookie_match = re.search(r"-H\s*'cookie:\s*([^']+)'", windows_curl, re.I)
+        cookie_match = re.search(r"-H\s*'cookie:\s*([^']+)'", windows_curl, re.IGNORECASE)
     if not cookie_match:
-        cookie_match = re.search(r'-b\s*"([^\"]+)"', windows_curl, re.I)
+        cookie_match = re.search(r'-b\s*"([^\"]+)"', windows_curl, re.IGNORECASE)
     if not cookie_match:
-        cookie_match = re.search(r"-b\s*'([^']+)'", windows_curl, re.I)
+        cookie_match = re.search(r"-b\s*'([^']+)'", windows_curl, re.IGNORECASE)
 
     options = cookie_match.group(1) if cookie_match else "N/A"
     new_dict: dict[str, Any] = {}
@@ -39,16 +39,16 @@ def extract_auth_details_from_curl(credentials: str) -> AuthDetails:
                 new_dict[key] = value
     # First try to extract an Authorization: Bearer <token> header from the curl string
     auth_match = re.search(
-        r"-H\s*\"authorization:\s*Bearer\s*([^\"]+)\"", windows_curl, re.I
+        r"-H\s*\"authorization:\s*Bearer\s*([^\"]+)\"", windows_curl, re.IGNORECASE
     )
     if not auth_match:
         auth_match = re.search(
-            r"-H\s*'authorization:\s*Bearer\s*([^']+)'", windows_curl, re.I
+            r"-H\s*'authorization:\s*Bearer\s*([^']+)'", windows_curl, re.IGNORECASE
         )
     if not auth_match:
         # Also accept header formats without surrounding quotes
         auth_match = re.search(
-            r"-H\s*authorization:\s*Bearer\s*([^\s]+)", windows_curl, re.I
+            r"-H\s*authorization:\s*Bearer\s*([^\s]+)", windows_curl, re.IGNORECASE
         )
 
     # Fallback: some users may provide session cookie (NEXOSESSION) instead of Authorization header
@@ -58,11 +58,11 @@ def extract_auth_details_from_curl(credentials: str) -> AuthDetails:
     elif "NEXOSESSION" in new_dict:
         authorization = new_dict["NEXOSESSION"]
 
-    ua_match = re.search(r'-H\s*"user-agent:\s*([^\"]+)"', windows_curl, re.I)
+    ua_match = re.search(r'-H\s*"user-agent:\s*([^\"]+)"', windows_curl, re.IGNORECASE)
     if not ua_match:
-        ua_match = re.search(r"-H\s*'user-agent:\s*([^']+)'", windows_curl, re.I)
+        ua_match = re.search(r"-H\s*'user-agent:\s*([^']+)'", windows_curl, re.IGNORECASE)
     if not ua_match:
-        ua_match = re.search(r"-H\s*user-agent:\s*([^\s]+)", windows_curl, re.I)
+        ua_match = re.search(r"-H\s*user-agent:\s*([^\s]+)", windows_curl, re.IGNORECASE)
 
     if not (cookie_match and authorization and ua_match):
         raise ValueError(
@@ -84,7 +84,7 @@ class LoyalFansAPI(StreamlinedAPI):
         config = config or UltimaScraperAPIConfig()
         self.site_name: Literal["LoyalFans"] = "LoyalFans"
         StreamlinedAPI.__init__(self, self, config)
-        self.auths: dict[int, "LoyalFansAuthModel"] = {}
+        self.auths: dict[int, LoyalFansAuthModel] = {}
         self.api_routes = APIRoutes()
 
         # Store WebSocket manager (passed from UltimaScraperAPI)
@@ -159,7 +159,7 @@ class LoyalFansAPI(StreamlinedAPI):
             yield authed
 
     async def remove_invalid_auths(self):
-        for _, auth in self.auths.copy().items():
+        for auth in self.auths.copy().values():
             if not auth.is_authed():
                 await self.remove_auth(auth)
 
@@ -186,7 +186,7 @@ class LoyalFansAPI(StreamlinedAPI):
         elif isinstance(value, MessageModel):
             final_value = self.ContentTypeTransformer("Message")
         else:
-            raise Exception("api content type not found")
+            raise TypeError("api content type not found")
         if make_plural:
             final_value = final_value.plural()
         else:
@@ -207,7 +207,7 @@ class LoyalFansAPI(StreamlinedAPI):
                 case "Message":
                     final_value = "Messages"
                 case _:
-                    raise Exception("key not found")
+                    raise ValueError("key not found")
             return final_value
 
         def singular(self):
@@ -219,7 +219,7 @@ class LoyalFansAPI(StreamlinedAPI):
                 case "Messages":
                     final_value = "Message"
                 case _:
-                    raise Exception("key not found")
+                    raise ValueError("key not found")
             return final_value
 
     class CategorizedContent:
@@ -230,8 +230,7 @@ class LoyalFansAPI(StreamlinedAPI):
             self.Posts: dict[int, PostModel] = {}
 
         def __iter__(self):
-            for attr, value in self.__dict__.items():
-                yield attr, value
+            yield from self.__dict__.items()
 
         def get_keys(self):
             return [item[0] for item in self]

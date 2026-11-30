@@ -5,8 +5,8 @@ from typing import TYPE_CHECKING, Any
 
 from ultima_scraper_api.apis.onlyfans import SiteContent
 from ultima_scraper_api.apis.onlyfans.classes.comment_model import CommentModel
-from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
 from ultima_scraper_api.apis.onlyfans.classes.media_model import MediaModel
+from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.onlyfans.classes.user_model import UserModel

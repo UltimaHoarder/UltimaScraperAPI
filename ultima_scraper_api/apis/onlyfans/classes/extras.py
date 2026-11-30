@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import secrets
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Union
+from typing import TYPE_CHECKING, Any
 
 from user_agent import generate_user_agent
 
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 class ErrorDetails:
     def __init__(self, result: dict[str, Any]) -> None:
-        error = result["error"] if "error" in result else result
+        error = result.get("error", result)
         self.code = error["code"]
         self.message = error["message"]
 
@@ -105,7 +105,7 @@ class AuthDetails:
 
     def upgrade_legacy(self, options: dict[str, Any]):
         if "cookie" not in options:
-            self = legacy_auth_details(options).upgrade(self)
+            return legacy_auth_details(options).upgrade(self)
         return self
 
     def export(self, model: Any = None):
@@ -125,7 +125,9 @@ class AuthDetails:
 
 
 class legacy_auth_details:
-    def __init__(self, option: dict[str, Any] = {}):
+    def __init__(self, option: dict[str, Any] | None = None):
+        if option is None:
+            option = {}
         self.username = option.get("username", "")
         self.auth_id = option.get("auth_id", "")
         self.sess = option.get("sess", "")
@@ -153,7 +155,7 @@ class legacy_auth_details:
 
 def create_headers(
     dynamic_rules: DynamicRulesModel,
-    auth_id: Union[str, int],
+    auth_id: str | int,
     x_bc: str,
     user_agent: str = "",
     link: str = "https://onlyfans.com/",
@@ -189,7 +191,7 @@ class ContentTypeTransformer:
             case "MassMessage":
                 final_value = "MassMessages"
             case _:
-                raise Exception("key not found")
+                raise ValueError("key not found")
         return final_value
 
     def singular(self):
@@ -203,5 +205,5 @@ class ContentTypeTransformer:
             case "MassMessages":
                 final_value = "MassMessage"
             case _:
-                raise Exception("key not found")
+                raise ValueError("key not found")
         return final_value

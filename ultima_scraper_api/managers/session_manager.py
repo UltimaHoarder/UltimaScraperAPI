@@ -7,7 +7,7 @@ import os
 import ssl
 import time
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
@@ -15,15 +15,14 @@ from contextlib import (
     asynccontextmanager,
     nullcontext,
 )
+from contextvars import ContextVar
 from email.utils import parsedate_to_datetime
 from itertools import repeat
-from contextvars import ContextVar
 from random import randint
 from typing import TYPE_CHECKING, Any, Literal
 
 import aiohttp
 import python_socks
-import requests
 from aiohttp import ClientResponse, ClientSession, RequestInfo
 from aiohttp.client_exceptions import (
     ClientOSError,
@@ -39,7 +38,7 @@ from multidict import CIMultiDict, CIMultiDictProxy
 from yarl import URL
 
 import ultima_scraper_api
-import ultima_scraper_api.apis.api_helper as api_helper
+from ultima_scraper_api.apis import api_helper
 from ultima_scraper_api.config import Proxy
 from ultima_scraper_api.helpers.concurrency import map_unordered
 
@@ -262,23 +261,13 @@ class ProxyManager:
         self.proxies: list[ProxyInfo] = []
         self.current_proxy_index = 0
 
-    def test_proxies(self, proxies: list[Proxy] = []):
-        final_proxies: list[Proxy] = []
+    def test_proxies(self, proxies: Sequence[Proxy] = ()) -> list[Proxy]:
+        """Return the first configured proxy.
 
-        session = requests.Session()
-        for proxy in proxies:
-            url = "https://checkip.amazonaws.com"
-            temp_proxies = {"https": proxy.url}
-            try:
-                final_proxies.append(proxy)
-                return final_proxies
-                resp = session.get(url, proxies=temp_proxies)
-                ip = resp.text
-                ip = ip.strip()
-                final_proxies.append(proxy)
-            except Exception as _e:
-                continue
-        return final_proxies
+        Reachability probing was never reached here (the loop returned before
+        its request), so this keeps that behaviour without the dead code.
+        """
+        return list(proxies[:1])
 
     def create_connection(self, proxy: ProxyInfo, ssl: ssl.SSLContext, **kwargs: Any):
         return ProxyConnector(**proxy._asdict(), ssl=ssl, **kwargs)  # type: ignore
@@ -286,7 +275,9 @@ class ProxyManager:
     def get_current_proxy(self):
         return self.proxies[self.current_proxy_index]
 
-    def add_proxies(self, proxies: list[Proxy] = []):
+    def add_proxies(self, proxies: list[Proxy] | None = None):
+        if proxies is None:
+            proxies = []
         for proxy in proxies:
             self._add_proxy(proxy)
 
@@ -299,11 +290,13 @@ class AuthedSession:
         self,
         auth: ultima_scraper_api.authenticator_types,
         session_manager: SessionManager,
-        headers: dict[str, Any] = {},
+        headers: dict[str, Any] | None = None,
         *,
         proxy: ProxyInfo | None = None,
         guest_session_key: str | None = None,
     ) -> None:
+        if headers is None:
+            headers = {}
         self.session_manager = session_manager
         self.semaphore = session_manager.semaphore
         self.auth = auth
@@ -343,7 +336,7 @@ class AuthedSession:
                     *python_socks.parse_proxy_url(str(raw_proxy_url).strip())
                 )
                 return self.current_proxy
-            except Exception:
+            except ValueError:
                 return None
         return None
 
@@ -386,7 +379,7 @@ class AuthedSession:
         if test_proxies and raw_proxies:
             proxies = proxy_manager.test_proxies(raw_proxies)
             if not proxies:
-                raise Exception("Unable to create session due to invalid proxies")
+                raise RuntimeError("Unable to create session due to invalid proxies")
             proxy_manager.add_proxies(proxies)
             proxy = proxy_manager.get_current_proxy()
         self.current_proxy = proxy
@@ -428,7 +421,10 @@ class AuthedSession:
                     # The proxy's own timeout, else its group's, else the network's.
                     configured_timeout = resolve_guest_lookup_timeout(network, route_proxy)
             except Exception:
-                pass
+                logger.debug(
+                    "Guest lookup timeout resolution failed; using defaults",
+                    exc_info=True,
+                )
 
             default_total = max(configured_timeout or 0.0, DEFAULT_GUEST_TOTAL_TIMEOUT)
             default_connect = max(configured_timeout or 0.0, DEFAULT_GUEST_CONNECT_TIMEOUT)
@@ -564,13 +560,19 @@ class AuthedSession:
         self,
         url: str,
         method: Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] = "GET",
-        data: Any = {},
-        json: Any = {},
+        data: Any = None,
+        json: Any = None,
         premade_settings: str = "json",
         custom_cookies: str = "",
-        custom_headers: dict[str, Any] = {},
+        custom_headers: dict[str, Any] | None = None,
         range_header: dict[str, Any] | None = None,
     ) -> ClientResponse | None:
+        if custom_headers is None:
+            custom_headers = {}
+        if json is None:
+            json = {}
+        if data is None:
+            data = {}
         args = (url, method, data, json, premade_settings, custom_cookies,
                 custom_headers, range_header)
         semaphore = self._guest_request_semaphore
@@ -587,11 +589,11 @@ class AuthedSession:
         self,
         url: str,
         method: Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] = "GET",
-        data: Any = {},
-        json: Any = {},
+        data: Any = None,
+        json: Any = None,
         premade_settings: str = "json",
         custom_cookies: str = "",
-        custom_headers: dict[str, Any] = {},
+        custom_headers: dict[str, Any] | None = None,
         range_header: dict[str, Any] | None = None,
     ) -> ClientResponse | None:
         """
@@ -602,6 +604,12 @@ class AuthedSession:
         ``session_manager.max_attempts`` and handles rate limiting by pausing
         subsequent requests.
         """
+        if custom_headers is None:
+            custom_headers = {}
+        if json is None:
+            json = {}
+        if data is None:
+            data = {}
         session_manager = self.get_session_manager()
         route_key = self.get_route_key()
         rate_limit_key = self.get_rate_limit_key()
@@ -705,7 +713,7 @@ class AuthedSession:
                                     url, headers=headers, json=json
                                 )
                         case _:
-                            raise Exception("Method not found")
+                            raise ValueError("Method not found")
                 except ServerTimeoutError as _e:
                     retries += 1
                     if retries >= max_attempts:
@@ -890,7 +898,7 @@ class AuthedSession:
                             backoff_seconds = min(backoff_seconds * 2, max_backoff_seconds)
                             continue
                         case _:
-                            raise Exception(
+                            raise RuntimeError(
                                 f"Infinite Loop Detected for unhandled status error: {_e.status}"
                             )
                 except Exception as _e:
@@ -947,11 +955,14 @@ class AuthedSession:
         self,
         url: str,
         method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET",
-        payload: dict[str, Any] = {},
+        payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if payload is None:
+            payload = {}
         try:
             response = await self.request(url, method, data=payload)
         except Exception as exc:
+            logger.debug("%s %s failed", method, url, exc_info=True)
             error = {
                 "code": exc.status if isinstance(exc, ClientResponseError) else 0,
                 "message": _format_exception_message(exc),
@@ -979,9 +990,11 @@ class AuthedSession:
     async def bulk_json_requests(
         self,
         urls: list[str],
-        payloads: list[dict[str, Any]] = [],
+        payloads: list[dict[str, Any]] | None = None,
         method: Literal["GET", "POST", "PATCH", "DELETE"] = "GET",
     ) -> list[dict[Any, Any]]:
+        if payloads is None:
+            payloads = []
         count = min(len(urls), len(payloads)) if payloads else len(urls)
         results: list[Any] = [None] * count
 
@@ -1004,10 +1017,12 @@ class SessionManager:
     def __init__(
         self,
         api: ultima_scraper_api.api_types,
-        proxies: list[Proxy] = [],
+        proxies: list[Proxy] | None = None,
         max_threads: int = -1,
         use_cookies: bool = True,
     ) -> None:
+        if proxies is None:
+            proxies = []
         max_threads = api_helper.calculate_max_threads(max_threads)
         self.semaphore = asyncio.BoundedSemaphore(max_threads)
         self.max_threads = max_threads
@@ -1170,7 +1185,7 @@ class SessionManager:
         if resolved_proxy is None and route_key != "__direct__":
             try:
                 resolved_proxy = ProxyInfo(*python_socks.parse_proxy_url(route_key))
-            except Exception:
+            except ValueError:
                 resolved_proxy = None
 
         sleep_interval = max(int(getattr(self, "time2sleep", 5) or 5), 5)
@@ -1255,6 +1270,7 @@ class SessionManager:
                             route_key,
                             rate_limit_count,
                             _format_exception_message(exc),
+                            exc_info=True,
                         )
                     await asyncio.sleep(sleep_interval)
         finally:
@@ -1278,7 +1294,7 @@ class SessionManager:
                     except asyncio.CancelledError:
                         raise
                     except Exception:
-                        pass
+                        logger.debug("Direct-route rate limit check failed", exc_info=True)
                 await asyncio.sleep(5)
         finally:
             self.rate_limit_checker_active = False

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Type
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ultima_scraper_api.config import UltimaScraperAPIConfig
@@ -67,7 +67,7 @@ class WebSocketManager:
     def create_connection(
         self,
         auth: Any,
-        websocket_impl_class: Type[WebSocketProtocol],
+        websocket_impl_class: type[WebSocketProtocol],
         connection_id: str,
         **kwargs: Any,
     ) -> WebSocketConnection:

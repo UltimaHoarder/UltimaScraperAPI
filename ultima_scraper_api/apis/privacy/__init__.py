@@ -25,7 +25,7 @@ def parse_time(value: str | None) -> datetime | None:
     """ISO timestamps as the API sends them (``2026-11-17T12:22:23.950Z``)."""
     if not value:
         return None
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return datetime.fromisoformat(value)
 
 
 def parse_duration(value: Any) -> float | None:

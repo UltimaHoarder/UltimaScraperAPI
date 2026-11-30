@@ -7,8 +7,9 @@ import inspect
 import logging
 import os
 from collections import deque
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ultima_scraper_api.managers.redis import RedisManager, WebSocketStorage
@@ -160,7 +161,7 @@ class WebSocketConnection:
             try:
                 await self.websocket_impl.disconnect()
             except Exception as e:
-                logger.debug(f"Error disconnecting websocket: {e}")
+                logger.debug(f"Error disconnecting websocket: {e}", exc_info=True)
 
             # Cancel and await the listen task
             if self._listen_task:
@@ -195,9 +196,9 @@ class WebSocketConnection:
                 self._reconnect_attempts += 1
 
                 if self._reconnect_attempts >= self.max_reconnect_attempts:
-                    logger.error(
+                    logger.exception(
                         f"Max reconnection attempts ({self.max_reconnect_attempts}) "
-                        f"reached. Stopping WebSocket connection."
+                        f"reached. Stopping WebSocket connection.",
                     )
                     await self._publish_event(
                         {
@@ -311,7 +312,7 @@ class WebSocketConnection:
         try:
             await self.websocket_impl.disconnect()
         except Exception as exc:
-            logger.debug(f"Error during force-reconnect disconnect: {exc}")
+            logger.debug(f"Error during force-reconnect disconnect: {exc}", exc_info=True)
 
     async def _health_monitor(self) -> None:
         """Periodically check for content-event staleness.
@@ -353,8 +354,8 @@ class WebSocketConnection:
                     await self.force_reconnect("content event staleness")
         except asyncio.CancelledError:
             pass
-        except Exception as exc:
-            logger.error(f"Health monitor error: {exc}", exc_info=True)
+        except Exception:
+            logger.exception("Health monitor error")
 
     async def _publish_to_subscribers(self, message: dict[str, Any]) -> None:
         """Publish message to all subscribers."""
@@ -367,7 +368,7 @@ class WebSocketConnection:
             except asyncio.QueueFull:
                 logger.warning("Subscriber queue full, dropping message")
             except Exception as e:
-                logger.debug(f"Error publishing to subscriber: {e}")
+                logger.debug(f"Error publishing to subscriber: {e}", exc_info=True)
                 dead_queues.add(queue)
 
         # Remove dead subscribers
@@ -421,7 +422,7 @@ class WebSocketConnection:
                         self.redis_channel,
                         {
                             "event": "websocket_message",
-                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "timestamp": datetime.now(UTC).isoformat(),
                             "data": message,
                         },
                     )
@@ -430,8 +431,8 @@ class WebSocketConnection:
                     else:
                         self._redis_failed_count += 1
 
-        except Exception as e:
-            logger.error(f"Failed to publish to Redis: {e}", exc_info=True)
+        except Exception:
+            logger.exception("Failed to publish to Redis")
             self._redis_failed_count += 1
 
     async def _publish_event(self, event: dict[str, Any]) -> None:
@@ -446,6 +447,7 @@ class WebSocketConnection:
             except asyncio.QueueFull:
                 pass
             except Exception:
+                logger.debug("Dropping subscriber queue", exc_info=True)
                 dead_queues.add(queue)
 
         self._subscribers -= dead_queues
@@ -464,8 +466,8 @@ class WebSocketConnection:
                     await callback(data)
                 else:
                     callback(data)
-            except Exception as e:
-                logger.error(f"Error in callback for {event_type}: {e}")
+            except Exception:
+                logger.exception("Error in callback for %s", event_type)
 
     def subscribe(self) -> asyncio.Queue[Any]:
         """Subscribe to WebSocket messages.

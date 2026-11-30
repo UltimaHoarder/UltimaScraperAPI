@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import os
 import signal
 import subprocess
@@ -11,6 +12,8 @@ import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -55,7 +58,8 @@ async def run_blocking(function: Callable[..., Any], *args: Any, **kwargs: Any) 
         try:
             await finish_owned(task)
         except Exception:
-            pass
+            # The caller was cancelled; the thread's own failure is moot.
+            logger.debug("Cancelled blocking call also failed", exc_info=True)
         raise
 
 
@@ -109,6 +113,7 @@ async def run_process(
         try:
             process = await finish_owned(spawn)
         except Exception:
+            logger.debug("Cancelled process spawn also failed", exc_info=True)
             raise asyncio.CancelledError from None
         _kill(process)
 
@@ -139,6 +144,7 @@ async def run_process(
                 try:
                     consumer(chunk)
                 except Exception as exc:
+                    logger.debug("Output consumer failed; killing process", exc_info=True)
                     consumer_error = exc
                     consumer = None
                     _kill(process)
@@ -205,6 +211,7 @@ def run_process_sync(
                     if consumer is not None:
                         consumer(chunk)
             except Exception as exc:
+                logger.debug("Output drain failed; killing process", exc_info=True)
                 errors.append(exc)
                 kill()
 

@@ -121,7 +121,7 @@ class DarkFansAPI(StreamlinedAPI):
             yield authed
 
     async def remove_invalid_auths(self):
-        for _, auth in self.auths.copy().items():
+        for auth in self.auths.copy().values():
             if not auth.is_authed():
                 await self.remove_auth(auth)
 
@@ -148,7 +148,7 @@ class DarkFansAPI(StreamlinedAPI):
         elif isinstance(value, MessageModel):
             final_value = self.ContentTypeTransformer("Message")
         else:
-            raise Exception("api content type not found")
+            raise TypeError("api content type not found")
         if make_plural:
             final_value = final_value.plural()
         else:
@@ -169,7 +169,7 @@ class DarkFansAPI(StreamlinedAPI):
                 case "Message":
                     final_value = "Messages"
                 case _:
-                    raise Exception("key not found")
+                    raise ValueError("key not found")
             return final_value
 
         def singular(self):
@@ -181,7 +181,7 @@ class DarkFansAPI(StreamlinedAPI):
                 case "Messages":
                     final_value = "Message"
                 case _:
-                    raise Exception("key not found")
+                    raise ValueError("key not found")
             return final_value
 
     class CategorizedContent:
@@ -192,8 +192,7 @@ class DarkFansAPI(StreamlinedAPI):
             self.Posts: dict[int, PostModel] = {}
 
         def __iter__(self):
-            for attr, value in self.__dict__.items():
-                yield attr, value
+            yield from self.__dict__.items()
 
         def get_keys(self):
             return [item[0] for item in self]

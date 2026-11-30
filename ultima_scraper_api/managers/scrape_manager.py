@@ -1,13 +1,14 @@
+import logging
 from collections.abc import (
-    AsyncIterable,
     AsyncGenerator,
+    AsyncIterable,
     Awaitable,
     Callable,
     Iterable,
     Sized,
 )
 from contextlib import aclosing
-from typing import TYPE_CHECKING, Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any
 
 from ultima_scraper_api.apis.api_helper import handle_error_details
 from ultima_scraper_api.helpers.concurrency import map_unordered
@@ -17,14 +18,13 @@ if TYPE_CHECKING:
     from ultima_scraper_api.managers.session_manager import AuthedSession
 
 
-TAPI = TypeVar("TAPI")
-TCC = TypeVar("TCC")
-
 # Progress callback type: (completed_pages, total_pages, items_so_far) -> Awaitable[None]
+logger = logging.getLogger(__name__)
+
 type ScrapeProgressCallback = Callable[[int, int, int], Awaitable[None]]
 
 
-class ScrapeManager(Generic[TAPI, TCC]):
+class ScrapeManager[TAPI, TCC]:
     def __init__(self, authed: TAPI) -> None:
         self.auth_session: AuthedSession = authed.auth_session  # type: ignore
         self.scraped: TCC = authed.api.CategorizedContent()  # type: ignore
@@ -63,6 +63,7 @@ class ScrapeManager(Generic[TAPI, TCC]):
             try:
                 return await self.scrape(url)
             except Exception:
+                logger.debug("Page scrape failed: %s", url, exc_info=True)
                 # Preserve bulk_scrape's page-failure behavior. Cancellation
                 # still propagates and drains all admitted requests.
                 return None

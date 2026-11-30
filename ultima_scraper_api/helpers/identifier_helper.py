@@ -77,14 +77,17 @@ def extract_identifier_from_url(url: str, site: str = "onlyfans") -> str | None:
             # OnlyFans: allow alphanumeric usernames OR numeric-only IDs
             if re.match(r"^[a-zA-Z0-9_-]+$", identifier):
                 return identifier
-        elif site in ("fansly", "loyalfans"):
+        elif (
             # Fansly/LoyalFans: alphanumeric only, not purely numeric
-            if re.match(r"^[a-zA-Z0-9_-]+$", identifier) and not identifier.isdigit():
-                return identifier
+            site in ("fansly", "loyalfans")
+            and re.match(r"^[a-zA-Z0-9_-]+$", identifier)
+            and not identifier.isdigit()
+        ):
+            return identifier
 
         return None
 
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -134,8 +137,7 @@ def extract_identifier(raw_input: str, site: str = "onlyfans") -> str | None:
         return extract_identifier_from_url(cleaned, site)
 
     # Remove @ prefix
-    if cleaned.startswith("@"):
-        cleaned = cleaned[1:]
+    cleaned = cleaned.removeprefix("@")
 
     cleaned = cleaned.strip()
 
@@ -147,10 +149,13 @@ def extract_identifier(raw_input: str, site: str = "onlyfans") -> str | None:
         # OnlyFans: allow alphanumeric usernames OR numeric-only IDs
         if re.match(r"^[a-zA-Z0-9_-]+$", cleaned):
             return cleaned
-    elif site in ("fansly", "loyalfans"):
+    elif (
         # Fansly/LoyalFans: alphanumeric only, not purely numeric
-        if re.match(r"^[a-zA-Z0-9_-]+$", cleaned) and not cleaned.isdigit():
-            return cleaned
+        site in ("fansly", "loyalfans")
+        and re.match(r"^[a-zA-Z0-9_-]+$", cleaned)
+        and not cleaned.isdigit()
+    ):
+        return cleaned
 
     return None
 

@@ -6,12 +6,12 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 from urllib import parse
 
-import ultima_scraper_api.apis.onlyfans.classes.message_model as message_model
 from ultima_scraper_api.apis.onlyfans import SubscriptionTypeEnum
-from ultima_scraper_api.apis.onlyfans.classes import post_model
+from ultima_scraper_api.apis.onlyfans.classes import message_model, post_model
 from ultima_scraper_api.apis.onlyfans.classes.hightlight_model import HighlightModel
 from ultima_scraper_api.apis.onlyfans.classes.mass_message_model import MassMessageModel
 from ultima_scraper_api.apis.onlyfans.classes.story_model import StoryModel
+from ultima_scraper_api.apis.onlyfans.onlyfans import OnlyFansAPI
 from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
 from ultima_scraper_api.apis.user_streamliner import StreamlinedUser
 from ultima_scraper_api.managers.redis import with_hooks
@@ -154,7 +154,7 @@ async def recursion(
         return [item async for item in items]
 
 
-class UserModel(StreamlinedUser["OnlyFansAuthModel", "OnlyFansAPI"]):
+class UserModel(StreamlinedUser["OnlyFansAuthModel", OnlyFansAPI]):
     """
     Relationship explanation:
     - 'subscribed_by': The authenticated user who is subscribing.
@@ -468,10 +468,7 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", "OnlyFansAPI"]):
         return link
 
     def is_authed_user(self):
-        if self.id == self.get_authed().id:
-            return True
-        else:
-            return False
+        return self.id == self.get_authed().id
 
     async def get_stories(
         self,
@@ -780,7 +777,6 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", "OnlyFansAPI"]):
             final_result.author = self.get_authed().resolve_user(
                 final_result.__raw__["author"]
             )
-            pass
         return final_result
 
     @with_hooks
@@ -981,8 +977,7 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", "OnlyFansAPI"]):
         if self.promotions:
             for promotion in self.promotions:
                 promotion_price: int = promotion["price"]
-                if promotion_price < subscription_price:
-                    subscription_price = promotion_price
+                subscription_price = min(subscription_price, promotion_price)
         return subscription_price
 
     async def get_promotions(self):
@@ -1032,23 +1027,17 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", "OnlyFansAPI"]):
         return final_results
 
     async def if_scraped(self):
-        status = False
         for key, value in self.scrape_manager.scraped.__dict__.items():
             if key == "Archived":
-                for _key_2, value in value.__dict__.items():
-                    if value:
-                        status = True
-                        return status
+                if any(archived for archived in value.__dict__.values()):
+                    return True
+                continue
             if value:
-                status = True
-                break
-        return status
+                return True
+        return False
 
     async def match_identifiers(self, identifiers: list[int | str]):
-        if self.id in identifiers or self.username in identifiers:
-            return True
-        else:
-            return False
+        return bool(self.id in identifiers or self.username in identifiers)
 
     async def get_avatar(self):
         return self.avatar
@@ -1066,11 +1055,7 @@ class UserModel(StreamlinedUser["OnlyFansAuthModel", "OnlyFansAPI"]):
 
     def is_performer(self):
         status = False
-        if self._is_performer:
-            status = True
-        elif self.is_real_performer:
-            status = True
-        elif self.can_earn:
+        if self._is_performer or self.is_real_performer or self.can_earn:
             status = True
         return status
 

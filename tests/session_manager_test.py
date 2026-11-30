@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
-from typing import Any
+from datetime import UTC
+from types import SimpleNamespace, TracebackType
+from typing import Any, ClassVar, Self
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -15,7 +16,7 @@ class DummyAuth:
     def __init__(self, guest: bool = False) -> None:
         self.guest = guest
         self.auth_details = SimpleNamespace(
-            cookie=SimpleNamespace(format=lambda: {}),
+            cookie=SimpleNamespace(format=dict),
             proxy_url=None,
         )
 
@@ -279,7 +280,12 @@ async def test_check_route_rate_limit_probe_clears_flag() -> None:
         async def __aenter__(self) -> Any:
             return self.response
 
-        async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        async def __aexit__(
+            self,
+            exc_type: type[BaseException] | None,
+            exc_val: BaseException | None,
+            exc_tb: TracebackType | None,
+        ) -> None:
             pass
 
     probe_get = [
@@ -294,10 +300,15 @@ async def test_check_route_rate_limit_probe_clears_flag() -> None:
         def get(self, url: str, **kwargs: Any) -> MockAsyncContext:
             return probe_get.pop(0)
 
-        async def __aenter__(self) -> MockClientSession:
+        async def __aenter__(self) -> Self:
             return self
 
-        async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        async def __aexit__(
+            self,
+            exc_type: type[BaseException] | None,
+            exc_val: BaseException | None,
+            exc_tb: TracebackType | None,
+        ) -> None:
             pass
 
     with (
@@ -320,25 +331,25 @@ class _ProbeResponse:
         self.status = status
         self.headers: dict[str, str] = {}
 
-    async def __aenter__(self) -> _ProbeResponse:
+    async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, *_args: Any) -> None:
+    async def __aexit__(self, *_args: object) -> None:
         return None
 
 
 class _ProbeSession:
     """An anonymous probe client that answers with scripted statuses."""
 
-    statuses: list[int] = []
+    statuses: ClassVar[list[int]] = []
 
     def __init__(self, **_kwargs: Any) -> None:
         pass
 
-    async def __aenter__(self) -> _ProbeSession:
+    async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, *_args: Any) -> None:
+    async def __aexit__(self, *_args: object) -> None:
         return None
 
     def get(self, _url: str, **_kwargs: Any) -> _ProbeResponse:
@@ -399,7 +410,7 @@ async def test_guest_session_uses_fast_failing_socket_timeout() -> None:
     sm = SessionManager(api=None)
     auth = DummyAuth(guest=True)
     with patch("ultima_scraper_api.managers.session_manager.ClientSession") as mock_cs:
-        session = AuthedSession(auth, sm)
+        AuthedSession(auth, sm)
         mock_cs.assert_called_once()
         timeout = mock_cs.call_args.kwargs.get("timeout")
         assert timeout is not None
@@ -424,7 +435,7 @@ async def test_guest_session_respects_configured_lookup_timeout() -> None:
     sm = SessionManager(api=api)
     auth = DummyAuth(guest=True)
     with patch("ultima_scraper_api.managers.session_manager.ClientSession") as mock_cs:
-        session = AuthedSession(auth, sm)
+        AuthedSession(auth, sm)
         mock_cs.assert_called_once()
         timeout = mock_cs.call_args.kwargs.get("timeout")
         assert timeout is not None
@@ -446,7 +457,7 @@ async def test_guest_session_respects_env_var_timeouts(
     sm = SessionManager(api=None)
     auth = DummyAuth(guest=True)
     with patch("ultima_scraper_api.managers.session_manager.ClientSession") as mock_cs:
-        session = AuthedSession(auth, sm)
+        AuthedSession(auth, sm)
         mock_cs.assert_called_once()
         timeout = mock_cs.call_args.kwargs.get("timeout")
         assert timeout is not None
@@ -461,7 +472,7 @@ async def test_non_guest_session_retains_standard_timeout() -> None:
     sm = SessionManager(api=None)
     auth = DummyAuth(guest=False)
     with patch("ultima_scraper_api.managers.session_manager.ClientSession") as mock_cs:
-        session = AuthedSession(auth, sm)
+        AuthedSession(auth, sm)
         mock_cs.assert_called_once()
         timeout = mock_cs.call_args.kwargs.get("timeout")
         assert timeout is not None
@@ -653,10 +664,9 @@ async def test_guest_request_fails_fast_when_route_already_rate_limited() -> Non
     assert sleep_mock.await_count == 0
 
 
-
 def test_retry_after_is_bounded() -> None:
+    from datetime import datetime, timedelta
     from email.utils import format_datetime
-    from datetime import datetime, timedelta, timezone
 
     from ultima_scraper_api.managers.session_manager import (
         MAX_RETRY_AFTER_SECONDS,
@@ -665,7 +675,7 @@ def test_retry_after_is_bounded() -> None:
 
     assert _retry_after_seconds("120") == 120
     assert _retry_after_seconds("31536000") == MAX_RETRY_AFTER_SECONDS
-    far = datetime.now(timezone.utc) + timedelta(days=90)
+    far = datetime.now(UTC) + timedelta(days=90)
     assert _retry_after_seconds(format_datetime(far, usegmt=True)) == MAX_RETRY_AFTER_SECONDS
 
 

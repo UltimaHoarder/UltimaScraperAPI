@@ -2,8 +2,8 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from ultima_scraper_api.apis.onlyfans import SiteContent
-from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
 from ultima_scraper_api.apis.onlyfans.classes.media_model import MediaModel
+from ultima_scraper_api.apis.onlyfans.urls import APIRoutes
 
 if TYPE_CHECKING:
     from ultima_scraper_api.apis.onlyfans.classes.user_model import UserModel
@@ -74,10 +74,7 @@ class MassMessageModel(SiteContent):
 
     def is_bought(self) -> bool:
         if self.mass_message_stat:
-            if self.mass_message_stat.price > 1:
-                return True
-            else:
-                return False
+            return self.mass_message_stat.price > 1
         elif self._source_message is not None:
             return all(media.canView for media in self._source_message.media)
         else:
