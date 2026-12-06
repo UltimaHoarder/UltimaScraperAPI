@@ -256,6 +256,76 @@ async def test_authed_session_429_triggers_route_mark() -> None:
     assert session.active_session.get.await_count == 2
 
 
+
+@pytest.mark.asyncio
+async def test_a_benched_signed_in_route_is_reported_to_the_listener() -> None:
+    from ultima_scraper_api.managers import session_manager as module
+
+    sm = SessionManager(api=NO_API)
+    sm.check_route_rate_limit = AsyncMock()
+    with patch.object(
+        AuthedSession, "create_client_session", return_value=SimpleNamespace()
+    ):
+        session = AuthedSession(dummy_auth(), sm)
+    session.get_route_key = lambda: "http://proxy-x:8080"
+    session.get_current_proxy_info = lambda: None
+    err_429 = ClientResponseError(
+        request_info=REQUEST_INFO,
+        history=(),
+        status=429,
+        message="Too Many Requests",
+        headers=CIMultiDictProxy(CIMultiDict({"Retry-After": "30"})),
+    )
+
+    def raise_429() -> None:
+        raise err_429
+
+    resp_429 = SimpleNamespace(
+        status=429,
+        content=b"{}",
+        content_type="application/json",
+        raise_for_status=raise_429,
+        json=AsyncMock(return_value={}),
+        release=lambda: None,
+    )
+    resp_success = SimpleNamespace(
+        status=200,
+        content=b"{}",
+        content_type="application/json",
+        raise_for_status=lambda: None,
+        json=AsyncMock(return_value={}),
+    )
+
+    async def fake_sleep(seconds: float) -> None:
+        sm._route_rate_limited["http://proxy-x:8080"] = False
+
+    heard: list[tuple[str, float]] = []
+    session.active_session.get = AsyncMock(side_effect=[resp_429, resp_success])
+    module.configure_route_benched_listener(lambda key, seconds: heard.append((key, seconds)))
+    try:
+        with patch(
+            "ultima_scraper_api.managers.session_manager.asyncio.sleep",
+            side_effect=fake_sleep,
+        ):
+            await session.request("https://onlyfans.com/api2/v2/users/me")
+    finally:
+        module.configure_route_benched_listener(None)
+
+    assert heard == [("http://proxy-x:8080", 30.0)]
+
+
+def test_a_failing_benched_listener_does_not_fail_the_request() -> None:
+    from ultima_scraper_api.managers import session_manager as module
+
+    def broken(key: str, seconds: float) -> None:
+        raise RuntimeError("listener down")
+
+    module.configure_route_benched_listener(broken)
+    try:
+        module._notify_route_benched("http://proxy-x:8080", 5.0)
+    finally:
+        module.configure_route_benched_listener(None)
+
 def test_route_key_generation() -> None:
     import python_socks
     from aiohttp_socks import ProxyInfo

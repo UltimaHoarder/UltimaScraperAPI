@@ -221,6 +221,29 @@ def configure_guest_route_rate_pool(
     _GUEST_ROUTE_RATE_POOL = provider
 
 
+# Told when a signed-in account's route is benched after HTTP 429, with the
+# route key and the seconds it stays benched; see configure_route_benched_listener.
+_ROUTE_BENCHED_LISTENER: Callable[[str, float], None] | None = None
+
+
+def configure_route_benched_listener(listener: Callable[[str, float], None] | None) -> None:
+    """Install (or clear, with None) what hears of benched signed-in routes,
+    so other processes can steer new work away from them. It is called on
+    the event loop and must not block."""
+    global _ROUTE_BENCHED_LISTENER
+    _ROUTE_BENCHED_LISTENER = listener
+
+
+def _notify_route_benched(route_key: str, seconds: float | None) -> None:
+    listener = _ROUTE_BENCHED_LISTENER
+    if listener is None or seconds is None:
+        return
+    try:
+        listener(route_key, seconds)
+    except Exception:  # noqa: BLE001 - a listener must never fail a request
+        logger.debug("Route benched listener failed", exc_info=True)
+
+
 def configure_guest_route_permits(
     provider: Callable[[str], AbstractAsyncContextManager[Any]] | None,
 ) -> None:
@@ -974,7 +997,7 @@ class AuthedSession:
                                 url,
                             )
                             if hasattr(session_manager, "mark_route_rate_limited"):
-                                session_manager.mark_route_rate_limited(
+                                benched = session_manager.mark_route_rate_limited(
                                     rate_limit_key,
                                     proxy=self.get_current_proxy_info(),
                                     requester=self,
@@ -983,6 +1006,7 @@ class AuthedSession:
                                         _e.headers.get("Retry-After") if _e.headers else None
                                     ),
                                 )
+                                _notify_route_benched(rate_limit_key, benched)
                             elif getattr(session_manager, "is_rate_limited", None) is None:
                                 session_manager.rate_limit_check = True
                             continue
@@ -1217,7 +1241,9 @@ class SessionManager:
         probe_url: str | None = None,
         retry_after: str | None = None,
         min_delay: float = 0.0,
-    ) -> None:
+    ) -> float:
+        """Bench ``route_key`` until a probe succeeds; returns the seconds
+        before the first probe."""
         self._route_rate_limited[route_key] = True
         delay = max(
             float(self.time2sleep or 5), 5.0, _retry_after_seconds(retry_after), min_delay
@@ -1230,6 +1256,7 @@ class SessionManager:
         if proxy is not None:
             self._route_proxies[route_key] = proxy
         self.start_route_rate_limit_checker(route_key, proxy=proxy)
+        return delay
 
     def created_authed_session(
         self, authenticator: ultima_scraper_api.authenticator_types
