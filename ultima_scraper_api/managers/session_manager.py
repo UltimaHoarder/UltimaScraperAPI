@@ -296,6 +296,14 @@ def use_proxy(proxy_url: str | None) -> Generator[None]:
         _TASK_PROXY.reset(token)
 
 
+async def close_requester(requester: Any) -> None:
+    """Close an auth's requester: all of an AuthedSession's client sessions."""
+    if isinstance(requester, AuthedSession):
+        await requester.close()
+    else:
+        await requester.active_session.close()
+
+
 def _permit_proxy_url(session: Any) -> str:
     """The proxy whose shared connection budget a guest session's sends use."""
     if _GUEST_ROUTE_PERMITS is None or not getattr(session.auth, "guest", False):
@@ -341,6 +349,9 @@ class ProxyManager:
 
 
 class AuthedSession:
+    # Class defaults keep sessions assembled without __init__ working.
+    guest_session_key: str | None = None
+
     def __init__(
         self,
         auth: ultima_scraper_api.authenticator_types,
@@ -363,14 +374,8 @@ class AuthedSession:
         )
         # The account's own proxy; a task's use_proxy() never writes it.
         self.current_proxy: ProxyInfo | None = None
-        # One client session per proxy the account's tasks use, keyed by the
-        # route key of the proxy it connects through (DIRECT_ROUTE_KEY for none).
-        self._sessions: dict[str, ClientSession] = {}
-        session = self.create_client_session(proxy=proxy)
-        self._default_session_key = (
-            _proxy_route_key(proxy) if proxy is not None else DIRECT_ROUTE_KEY
-        )
-        self._sessions[self._default_session_key] = session
+        # The account's own client session: what active_session is without use_proxy.
+        self._default_session: ClientSession = self.create_client_session(proxy=proxy)
 
     def _task_proxy_info(self) -> ProxyInfo | None:
         """The current task's use_proxy() proxy; always None for guest sessions."""
@@ -379,14 +384,23 @@ class AuthedSession:
         proxy_url = _TASK_PROXY.get()
         return _parse_proxy_url(proxy_url) if proxy_url else None
 
+    def _proxy_sessions(self) -> dict[str, ClientSession]:
+        """Client sessions made for tasks' proxies, by the proxy's route key."""
+        try:
+            return self._task_sessions
+        except AttributeError:
+            self._task_sessions: dict[str, ClientSession] = {}
+            return self._task_sessions
+
     @property
     def active_session(self) -> ClientSession:
         """The client session for the current task's proxy, else the account's own."""
         proxy_info = self._task_proxy_info()
         if proxy_info is None:
-            return self._sessions[self._default_session_key]
+            return self._default_session
+        sessions = self._proxy_sessions()
         key = _proxy_route_key(proxy_info)
-        session = self._sessions.get(key)
+        session = sessions.get(key)
         if session is None:
             # create_client_session records its proxy as the account's own;
             # this one belongs to the task, so put the account's back.
@@ -395,29 +409,33 @@ class AuthedSession:
                 session = self.create_client_session(proxy=proxy_info)
             finally:
                 self.current_proxy = own_proxy
-            self._sessions[key] = session
+            sessions[key] = session
         return session
 
     @active_session.setter
     def active_session(self, session: ClientSession) -> None:
         proxy_info = self._task_proxy_info()
-        key = (
-            _proxy_route_key(proxy_info)
-            if proxy_info is not None
-            else self._default_session_key
-        )
-        self._sessions[key] = session
+        if proxy_info is None:
+            self._default_session = session
+        else:
+            self._proxy_sessions()[_proxy_route_key(proxy_info)] = session
 
-    def route_session(self, route_key: str) -> ClientSession:
+    def route_session(self, route_key: str) -> ClientSession | None:
         """The client session whose requests were made on ``route_key``."""
-        session = self._sessions.get(route_key)
-        return session if session is not None else self._sessions[self._default_session_key]
+        session = self._proxy_sessions().get(route_key)
+        if session is None:
+            session = getattr(self, "_default_session", None)
+        return session
 
     async def close(self) -> None:
         """Close every client session this account opened."""
-        sessions = list(self._sessions.values())
+        sessions: dict[int, ClientSession] = {}
+        default = getattr(self, "_default_session", None)
+        for session in (default, *self._proxy_sessions().values()):
+            if session is not None:
+                sessions[id(session)] = session
         results = await asyncio.gather(
-            *(s.close() for s in sessions if not getattr(s, "closed", False)),
+            *(s.close() for s in sessions.values() if not getattr(s, "closed", False)),
             return_exceptions=True,
         )
         for result in results:

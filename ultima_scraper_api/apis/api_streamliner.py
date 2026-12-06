@@ -112,8 +112,10 @@ class StreamlinedAPI:
 
     async def remove_auth(self, auth: auth_types) -> None:
         """Close and remove one auth through the shared site lifecycle."""
+        from ultima_scraper_api.managers.session_manager import close_requester
+
         try:
-            await auth.get_requester().close()
+            await close_requester(auth.get_requester())
         finally:
             for key, registered in list(self.api.auths.items()):
                 if registered is auth:

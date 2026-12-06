@@ -998,7 +998,8 @@ async def test_route_rate_probe_uses_the_limited_routes_session() -> None:
         return _ProbeResponse(200)
 
     task_client.get = probe_get
-    session.route_session(PROXY_OWN).get = MagicMock(
+    own_client: Any = session.route_session(PROXY_OWN)
+    own_client.get = MagicMock(
         side_effect=AssertionError("probed the account's own proxy")
     )
     sm._route_rate_limit_probes[PROXY_A] = (session, "https://onlyfans.com/api2/v2/users/1")
