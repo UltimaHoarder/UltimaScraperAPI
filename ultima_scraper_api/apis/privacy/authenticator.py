@@ -73,7 +73,7 @@ class PrivacyAuthenticator:
         await self.close()
 
     async def close(self):
-        await self.auth_session.active_session.close()
+        await self.auth_session.close()
 
     def create_auth(self):
         return PrivacyAuthModel(self)

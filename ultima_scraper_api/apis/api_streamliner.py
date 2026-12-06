@@ -113,7 +113,7 @@ class StreamlinedAPI:
     async def remove_auth(self, auth: auth_types) -> None:
         """Close and remove one auth through the shared site lifecycle."""
         try:
-            await auth.get_requester().active_session.close()
+            await auth.get_requester().close()
         finally:
             for key, registered in list(self.api.auths.items()):
                 if registered is auth:

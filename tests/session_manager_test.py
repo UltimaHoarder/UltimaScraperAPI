@@ -812,3 +812,202 @@ def test_guest_lookup_timeout_resolves_proxy_then_group_then_network() -> None:
     # Group settings read straight from JSON (dicts) resolve the same way.
     raw = SimpleNamespace(guest_lookup_timeout=4.0, proxy_groups={"Proton": {"guest_lookup_timeout": 6}})
     assert resolve_guest_lookup_timeout(raw, Proxy(url="x", group="Proton")) == 6.0
+
+
+# --- Per-task proxies (use_proxy) -------------------------------------------
+
+PROXY_OWN = "http://own:pw@192.0.2.10:8080"
+PROXY_A = "http://a:pw@192.0.2.11:8080"
+PROXY_B = "socks5://b:pw@192.0.2.12:1080"
+
+
+def _proxy_routed_session(
+    *, own_proxy: str | None = PROXY_OWN, guest_session_key: str | None = None
+) -> tuple[AuthedSession, list[Any]]:
+    """An AuthedSession whose client sessions are fakes recording their proxy."""
+    import python_socks
+    from aiohttp_socks import ProxyInfo
+
+    created: list[Any] = []
+
+    def fake_create(
+        self: AuthedSession, test_proxies: bool = False, proxy: Any = None
+    ) -> Any:
+        self.current_proxy = proxy  # As the real one does.
+        client = SimpleNamespace(proxy=proxy, closed=False, close=AsyncMock())
+        created.append(client)
+        return client
+
+    auth = dummy_auth(guest=guest_session_key is not None)
+    auth.auth_details.proxy_url = own_proxy
+    own_info = (
+        ProxyInfo(*python_socks.parse_proxy_url(own_proxy)) if own_proxy else None
+    )
+    with patch.object(AuthedSession, "create_client_session", fake_create):
+        session = AuthedSession(
+            auth,
+            SessionManager(api=NO_API),
+            proxy=own_info,
+            guest_session_key=guest_session_key,
+        )
+    # Keep the fake for sessions made on first use by a task.
+    session.create_client_session = fake_create.__get__(session)  # type: ignore[method-assign]
+    return session, created
+
+
+@pytest.mark.asyncio
+async def test_use_proxy_gives_each_task_its_own_session_and_route() -> None:
+    from ultima_scraper_api.managers.session_manager import use_proxy
+
+    session, created = _proxy_routed_session()
+    own_client = session.active_session
+    started = asyncio.Event()
+    release = asyncio.Event()
+    seen: dict[str, tuple[Any, str, Any]] = {}
+
+    async def task(name: str, proxy_url: str) -> None:
+        with use_proxy(proxy_url):
+            seen[name] = (
+                session.active_session,
+                session.get_route_key(),
+                session.get_current_proxy_info(),
+            )
+            if len(seen) == 2:
+                started.set()
+            await release.wait()
+            # Still on its own proxy after the other task ran.
+            assert session.active_session is seen[name][0]
+            assert session.get_route_key() == seen[name][1]
+
+    tasks = [
+        asyncio.create_task(task("a", PROXY_A)),
+        asyncio.create_task(task("b", PROXY_B)),
+    ]
+    await started.wait()
+    release.set()
+    await asyncio.gather(*tasks)
+
+    client_a, key_a, info_a = seen["a"]
+    client_b, key_b, info_b = seen["b"]
+    assert client_a is not client_b
+    assert own_client not in (client_a, client_b)
+    assert key_a == PROXY_A
+    assert key_b == PROXY_B
+    assert (info_a.host, info_b.host) == ("192.0.2.11", "192.0.2.12")
+    assert client_a.proxy.host == "192.0.2.11"
+    assert client_b.proxy.host == "192.0.2.12"
+    assert len(created) == 3
+    # A task's proxy never becomes the account's own.
+    assert session.current_proxy is not None
+    assert session.current_proxy.host == "192.0.2.10"
+    assert session.get_route_key() == PROXY_OWN
+    assert session.active_session is own_client
+
+    # A later task on the same proxy reuses its session.
+    with use_proxy(PROXY_A):
+        assert session.active_session is client_a
+    assert len(created) == 3
+
+
+def test_without_use_proxy_the_accounts_own_proxy_is_used() -> None:
+    from ultima_scraper_api.managers.session_manager import use_proxy
+
+    session, created = _proxy_routed_session()
+    assert session.active_session is created[0]
+    assert created[0].proxy.host == "192.0.2.10"
+    assert session.get_route_key() == PROXY_OWN
+    with use_proxy(None):
+        assert session.active_session is created[0]
+        assert session.get_route_key() == PROXY_OWN
+    assert len(created) == 1
+
+    direct, direct_created = _proxy_routed_session(own_proxy=None)
+    assert direct.active_session is direct_created[0]
+    assert direct.get_route_key() == "__direct__"
+
+
+def test_guest_session_ignores_use_proxy() -> None:
+    from ultima_scraper_api.managers.session_manager import use_proxy
+
+    session, created = _proxy_routed_session(guest_session_key="guest-1")
+    with use_proxy(PROXY_A):
+        assert session.active_session is created[0]
+        assert session.get_route_key() == PROXY_OWN
+        info = session.get_current_proxy_info()
+        assert info is not None and info.host == "192.0.2.10"
+    assert len(created) == 1
+
+
+def test_use_proxy_rejects_an_unparsable_url_and_resets_on_exit() -> None:
+    from ultima_scraper_api.managers import session_manager as sm
+
+    with pytest.raises(ValueError), sm.use_proxy("not a proxy"):
+        pass
+    with sm.use_proxy(PROXY_A):
+        assert sm._TASK_PROXY.get() == PROXY_A
+    assert sm._TASK_PROXY.get() is None
+
+
+def test_active_session_setter_replaces_the_current_routes_session() -> None:
+    from ultima_scraper_api.managers.session_manager import use_proxy
+
+    session, created = _proxy_routed_session()
+    replacement: Any = SimpleNamespace(closed=False, close=AsyncMock())
+    session.active_session = replacement
+    assert session.active_session is replacement
+    task_replacement: Any = SimpleNamespace(closed=False, close=AsyncMock())
+    with use_proxy(PROXY_A):
+        session.active_session = task_replacement
+        assert session.active_session is task_replacement
+    assert session.active_session is replacement
+    assert len(created) == 1
+
+
+@pytest.mark.asyncio
+async def test_close_closes_every_proxy_session() -> None:
+    from ultima_scraper_api.managers.session_manager import use_proxy
+
+    session, created = _proxy_routed_session()
+    for proxy_url in (PROXY_A, PROXY_B):
+        with use_proxy(proxy_url):
+            _ = session.active_session
+    assert len(created) == 3
+    created[2].closed = True  # Already closed: not closed again.
+
+    with use_proxy(PROXY_A):
+        await session.close()
+
+    created[0].close.assert_awaited_once()
+    created[1].close.assert_awaited_once()
+    created[2].close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_route_rate_probe_uses_the_limited_routes_session() -> None:
+    from ultima_scraper_api.managers.session_manager import use_proxy
+
+    session, _created = _proxy_routed_session()
+    with use_proxy(PROXY_A):
+        task_client: Any = session.active_session
+    sm = SessionManager(api=NO_API)
+    sm._route_rate_limited[PROXY_A] = True
+    calls: list[str] = []
+
+    def probe_get(url: str, **_kwargs: Any) -> _ProbeResponse:
+        calls.append(url)
+        return _ProbeResponse(200)
+
+    task_client.get = probe_get
+    session.route_session(PROXY_OWN).get = MagicMock(
+        side_effect=AssertionError("probed the account's own proxy")
+    )
+    sm._route_rate_limit_probes[PROXY_A] = (session, "https://onlyfans.com/api2/v2/users/1")
+
+    with patch(
+        "ultima_scraper_api.managers.session_manager.asyncio.sleep",
+        new=AsyncMock(),
+    ):
+        await sm.check_route_rate_limit(PROXY_A)
+
+    assert sm.is_route_rate_limited(PROXY_A) is False
+    assert calls == ["https://onlyfans.com/api2/v2/users/1"]

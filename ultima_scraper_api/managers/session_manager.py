@@ -7,18 +7,18 @@ import os
 import ssl
 import time
 import weakref
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
     aclosing,
     asynccontextmanager,
+    contextmanager,
     nullcontext,
 )
 from contextvars import ContextVar
 from email.utils import parsedate_to_datetime
 from itertools import repeat
-from random import randint
 from typing import TYPE_CHECKING, Any, Literal
 
 import aiohttp
@@ -241,6 +241,61 @@ _PREPAID_ROUTE: ContextVar[list[str] | None] = ContextVar("prepaid_guest_route",
 _HELD_PERMIT: ContextVar[str | None] = ContextVar("held_guest_route_permit", default=None)
 
 
+# The proxy the current task's account requests go through (see use_proxy).
+# Unset, an account uses its own proxy (auth_details.proxy_url), as before.
+_TASK_PROXY: ContextVar[str | None] = ContextVar("ultima_task_proxy", default=None)
+
+DIRECT_ROUTE_KEY = "__direct__"
+
+
+def _parse_proxy_url(proxy_url: str) -> ProxyInfo | None:
+    """A proxy URL as ProxyInfo; None when it cannot be parsed."""
+    try:
+        return ProxyInfo(*python_socks.parse_proxy_url(proxy_url.strip()))
+    except ValueError:
+        return None
+
+
+def _proxy_route_key(proxy_info: ProxyInfo) -> str:
+    """The route key (rate limits, benching, sessions) of one proxy."""
+    auth_part = (
+        f"{proxy_info.username}:{proxy_info.password}@"
+        if getattr(proxy_info, "username", None)
+        else ""
+    )
+    proto = "http"
+    if hasattr(proxy_info, "proxy_type"):
+        ptype = str(proxy_info.proxy_type).lower()
+        if "socks5" in ptype:
+            proto = "socks5"
+        elif "socks4" in ptype:
+            proto = "socks4"
+        elif "https" in ptype:
+            proto = "https"
+    return f"{proto}://{auth_part}{proxy_info.host}:{proxy_info.port}"
+
+
+@contextmanager
+def use_proxy(proxy_url: str | None) -> Generator[None]:
+    """Send the account requests made inside through ``proxy_url``.
+
+    It applies to the current task and the tasks it starts. Each logged-in
+    AuthedSession keeps one client session per proxy, created on first use with
+    the account's cookies; guest sessions ignore it. ``None`` (or an empty
+    string) leaves each account on its own proxy. An unparsable URL raises
+    ValueError instead of falling back to a direct connection.
+    """
+    value = str(proxy_url).strip() if proxy_url else None
+    if value and _parse_proxy_url(value) is None:
+        # The URL may carry credentials; keep it out of the message.
+        raise ValueError("use_proxy was given an unparsable proxy URL")
+    token = _TASK_PROXY.set(value or None)
+    try:
+        yield
+    finally:
+        _TASK_PROXY.reset(token)
+
+
 def _permit_proxy_url(session: Any) -> str:
     """The proxy whose shared connection budget a guest session's sends use."""
     if _GUEST_ROUTE_PERMITS is None or not getattr(session.auth, "guest", False):
@@ -306,8 +361,68 @@ class AuthedSession:
         self._guest_request_semaphore = (
             asyncio.Semaphore(1) if guest_session_key is not None else None
         )
+        # The account's own proxy; a task's use_proxy() never writes it.
         self.current_proxy: ProxyInfo | None = None
-        self.active_session = self.create_client_session(proxy=proxy)
+        # One client session per proxy the account's tasks use, keyed by the
+        # route key of the proxy it connects through (DIRECT_ROUTE_KEY for none).
+        self._sessions: dict[str, ClientSession] = {}
+        session = self.create_client_session(proxy=proxy)
+        self._default_session_key = (
+            _proxy_route_key(proxy) if proxy is not None else DIRECT_ROUTE_KEY
+        )
+        self._sessions[self._default_session_key] = session
+
+    def _task_proxy_info(self) -> ProxyInfo | None:
+        """The current task's use_proxy() proxy; always None for guest sessions."""
+        if self.guest_session_key is not None or getattr(self.auth, "guest", False):
+            return None
+        proxy_url = _TASK_PROXY.get()
+        return _parse_proxy_url(proxy_url) if proxy_url else None
+
+    @property
+    def active_session(self) -> ClientSession:
+        """The client session for the current task's proxy, else the account's own."""
+        proxy_info = self._task_proxy_info()
+        if proxy_info is None:
+            return self._sessions[self._default_session_key]
+        key = _proxy_route_key(proxy_info)
+        session = self._sessions.get(key)
+        if session is None:
+            # create_client_session records its proxy as the account's own;
+            # this one belongs to the task, so put the account's back.
+            own_proxy = self.current_proxy
+            try:
+                session = self.create_client_session(proxy=proxy_info)
+            finally:
+                self.current_proxy = own_proxy
+            self._sessions[key] = session
+        return session
+
+    @active_session.setter
+    def active_session(self, session: ClientSession) -> None:
+        proxy_info = self._task_proxy_info()
+        key = (
+            _proxy_route_key(proxy_info)
+            if proxy_info is not None
+            else self._default_session_key
+        )
+        self._sessions[key] = session
+
+    def route_session(self, route_key: str) -> ClientSession:
+        """The client session whose requests were made on ``route_key``."""
+        session = self._sessions.get(route_key)
+        return session if session is not None else self._sessions[self._default_session_key]
+
+    async def close(self) -> None:
+        """Close every client session this account opened."""
+        sessions = list(self._sessions.values())
+        results = await asyncio.gather(
+            *(s.close() for s in sessions if not getattr(s, "closed", False)),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                logger.debug("Closing a client session failed: %s", result)
 
     def get_session_manager(self):
         return self.session_manager
@@ -325,6 +440,9 @@ class AuthedSession:
         return cookie.format()
 
     def get_current_proxy_info(self) -> ProxyInfo | None:
+        task_proxy = self._task_proxy_info()
+        if task_proxy is not None:
+            return task_proxy
         if self.current_proxy is not None:
             return self.current_proxy
         raw_proxy_url = getattr(
@@ -343,27 +461,13 @@ class AuthedSession:
     def get_route_key(self) -> str:
         proxy_info = self.get_current_proxy_info()
         if proxy_info is not None:
-            auth_part = (
-                f"{proxy_info.username}:{proxy_info.password}@"
-                if getattr(proxy_info, "username", None)
-                else ""
-            )
-            proto = "http"
-            if hasattr(proxy_info, "proxy_type"):
-                ptype = str(proxy_info.proxy_type).lower()
-                if "socks5" in ptype:
-                    proto = "socks5"
-                elif "socks4" in ptype:
-                    proto = "socks4"
-                elif "https" in ptype:
-                    proto = "https"
-            return f"{proto}://{auth_part}{proxy_info.host}:{proxy_info.port}"
+            return _proxy_route_key(proxy_info)
         raw_proxy_url = getattr(
             getattr(self.auth, "auth_details", None), "proxy_url", None
         )
         if raw_proxy_url:
             return str(raw_proxy_url).strip()
-        return "__direct__"
+        return DIRECT_ROUTE_KEY
 
     def get_rate_limit_key(self) -> str:
         """Keep each bounded visitor's cooldown on its own cookie context."""
@@ -462,17 +566,6 @@ class AuthedSession:
             connector=connector, cookies=final_cookies, timeout=timeout
         )
         return client_session
-
-    async def proxy_switcher(self):
-        proxy_manager = self.get_proxy_manager()
-        if proxy_manager.proxies:
-            proxy_manager.current_proxy_index = (
-                proxy_manager.current_proxy_index + 1
-            ) % len(proxy_manager.proxies)
-            await self.active_session.close()
-            self.active_session = self.create_client_session(
-                False, proxy_manager.get_current_proxy()
-            )
 
     def create_json_request_headers(self, url: str) -> dict[str, Any]:
         return self.auth.create_request_headers(
@@ -1133,11 +1226,6 @@ class SessionManager:
         if self.kill:
             raise RuntimeError("Session manager is closing")
 
-    def get_proxy(self):
-        proxies = self.get_enabled_proxies()
-        proxy = proxies[randint(0, len(proxies) - 1)] if proxies else ""
-        return proxy
-
     def get_enabled_proxies(self) -> list[Proxy]:
         return [proxy for proxy in self.proxies if proxy.enabled]
 
@@ -1225,7 +1313,14 @@ class SessionManager:
                             # requester's existing visitor/session is still
                             # limited. Probe its exact client context, borrowing
                             # ownership so checker cancellation cannot close it.
-                            probe = getattr(target[0], "active_session", None)
+                            # The session the limited requests went through:
+                            # with use_proxy one account has one per proxy.
+                            requester = target[0]
+                            probe = (
+                                requester.route_session(route_key)
+                                if isinstance(requester, AuthedSession)
+                                else getattr(requester, "active_session", None)
+                            )
                             if probe is None or getattr(probe, "closed", False):
                                 raise RuntimeError("Rate-limit requester is closed")
                         else:
