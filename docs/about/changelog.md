@@ -21,6 +21,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.0.0b7] - 2026-12-08
+
+### Added
+- `use_proxy(url)` routes the current task's signed-in requests through that proxy. An `AuthedSession` keeps one client session per proxy, made on first use with the account's cookies, so one account can work through several proxies at once. Rate limits, benching and the route probe stay per proxy. Guest sessions ignore it.
+- `configure_route_benched_listener` hears a signed-in route's key and how long it is benched after HTTP 429, so other processes can steer new work away from it. `mark_route_rate_limited` returns the bench's seconds.
+- Typing: the package passes strict pyright, and `helpers/json_values` narrows decoded JSON.
+
+### Changed
+- Requires Python 3.13 or newer: `only_drm` uses `asyncio.Queue.shutdown()`.
+- `AuthDetails()` and `UltimaScraperAPIConfig()` defaults are no longer shared between authenticators and APIs.
+- `AuthedSession.close()` closes every session it made. The unused `proxy_switcher` and `SessionManager.get_proxy` are removed.
+
+---
+
 ## [3.0.0b6] - 2026-11-21
 
 ### Added
