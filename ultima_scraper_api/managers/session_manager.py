@@ -1388,8 +1388,15 @@ class SessionManager:
                                 if hasattr(response, "headers") else None
                             )
                         # The anonymous fallback sends no account headers, so
-                        # an unlimited route answers it with 400, not 2xx.
-                        if 200 <= status < 300 or status == (404 if target is not None else 400):
+                        # an unlimited route answers it with 400, not 2xx. A
+                        # 401 means the site checked the credentials and
+                        # refused them: it is not limiting the route, and a
+                        # requester that is not signed in never gets a 2xx.
+                        if (
+                            200 <= status < 300
+                            or status == 401
+                            or status == (404 if target is not None else 400)
+                        ):
                             logger.log(
                                 level,
                                 "Rate limit check passed for route %s (status=%d, after %d checks) — resuming requests",

@@ -490,6 +490,47 @@ async def test_requester_probe_stays_limited_on_400() -> None:
     assert statuses == []
 
 
+@pytest.mark.parametrize("anonymous", [False, True])
+@pytest.mark.asyncio
+async def test_a_401_probe_clears_the_route(anonymous: bool) -> None:
+    sm = SessionManager(api=NO_API)
+    route = "__direct__"
+    sm._route_rate_limited[route] = True
+    statuses = [429, 401, 200]
+    if anonymous:
+        _ProbeSession.statuses = statuses
+    else:
+        # A requester that is not signed in: its own request is refused with
+        # 401 on every check, so waiting for a 2xx would never end.
+        requester = MagicMock()
+        requester.create_json_request_headers.return_value = {}
+
+        def probe_get(_url: str, **_kwargs: Any) -> _ProbeResponse:
+            return _ProbeResponse(statuses.pop(0))
+
+        requester.active_session = SimpleNamespace(closed=False, get=probe_get)
+        sm._route_rate_limit_probes[route] = (
+            requester,
+            "https://onlyfans.com/api2/v2/users/1",
+        )
+
+    with (
+        patch(
+            "ultima_scraper_api.managers.session_manager.ClientSession",
+            new=_ProbeSession,
+        ),
+        patch(
+            "ultima_scraper_api.managers.session_manager.asyncio.sleep",
+            new=AsyncMock(),
+        ),
+    ):
+        await sm.check_route_rate_limit(route)
+
+    assert sm.is_route_rate_limited(route) is False
+    # The 429 kept the route limited; the 401 after it cleared it.
+    assert statuses == [200]
+
+
 @pytest.mark.asyncio
 async def test_guest_session_uses_fast_failing_socket_timeout() -> None:
     sm = SessionManager(api=NO_API)
